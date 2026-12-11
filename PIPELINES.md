@@ -55,7 +55,7 @@ Some required jobs run only in the merge queue and after merge; on a pull reques
 
 ## Variables and secrets
 
-- `MAX_FILE_LINES` (variable): Maximum lines in one source file (1000 when not set); used by File size and package coupling
+- `MAX_FILE_LINES` (variable): Maximum lines in one source file (1500 when not set, the default in pr.yml); used by File size and package coupling
 - `MAX_MODULE_DEPENDENCIES` (variable): Maximum number of other modules (Node: directories, JVM: packages) one module may depend on (10 when not set); used by File size and package coupling
 - `MUTATION_SCOPE` (variable): The core modules to mutate instead of the changed files. Node and sbt: file globs, comma-separated (e.g. src/core/**/*.ts); Maven and Gradle: class patterns, comma-separated (e.g. com.acme.core.*); used by Mutation testing
 
