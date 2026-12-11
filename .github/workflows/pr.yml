@@ -1,0 +1,2518 @@
+# Pull request checks · Test
+
+name: Pull request checks
+on:
+  pull_request: {}
+  merge_group: {}
+permissions:
+  contents: read
+concurrency:
+  group: pr-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  changes:
+    name: Changed files
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      dependencyChanges: ${{ steps.filter.outputs.dependencyChanges }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: filter
+        name: Match changed files
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            echo "dependencyChanges=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "$BASE_SHA" HEAD)
+          matches() {
+            local file glob
+            while IFS= read -r file; do
+              for glob in "$@"; do
+                # shellcheck disable=SC2053
+                if [[ $file == $glob || ( $glob == '**/'* && $file == ${glob#'**/'} ) ]]; then return 0; fi
+              done
+            done <<< "$changed"
+            return 1
+          }
+          if matches '**/pom.xml' '**/build.gradle' '**/build.gradle.kts' '**/settings.gradle' '**/settings.gradle.kts' '**/gradle/libs.versions.toml' '**/gradle.lockfile' '**/*.sbt' 'project/build.properties'; then echo "dependencyChanges=true" >> "$GITHUB_OUTPUT"; else echo "dependencyChanges=false" >> "$GITHUB_OUTPUT"; fi
+  staticRules:
+    name: Static analysis rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - id: s0_0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: s0_1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - id: setup
+        run: ./gradlew --no-daemon testClasses
+      # Run resource-leak rules
+      # Run blocking-call and structured-concurrency rules
+      # Run unbounded-query and missing-limit rules
+      # Run concurrency static analysis
+      # Run logging and error-handling rules for sensitive data
+      # List entry points without schema validation
+      # Run SAST injection rules
+      # Run static analysis on the pull request and block the merge on high or critical security findings and on major maintainability issues in new code
+      # Run configuration rules for hardcoded hosts, credentials, limits, and switches
+      - id: s1_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Changed code · RS-1, RS-4, OL-1, CC-1, CF-2, IN-1, IN-2, VM-1, AN-5, MD-1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          path: .quality-base
+          persist-credentials: false
+      - id: s1_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s1_0.conclusion == 'success' }}
+        name: Changed code · RS-1, RS-4, OL-1, CC-1, CF-2, IN-1, IN-2, VM-1, AN-5, MD-1 · List the changed files and lines
+        run: |
+          rm -rf "$RUNNER_TEMP/quality-base"
+          mv .quality-base "$RUNNER_TEMP/quality-base"
+          python3 -I - <<'EOF'
+          import difflib, json, os, subprocess
+
+          tmp = os.environ["RUNNER_TEMP"]
+          old_root = os.path.join(tmp, "quality-base")
+          event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
+          base = (event.get("pull_request") or {}).get("base", {}).get("sha") or (event.get("merge_group") or {}).get("base_sha")
+
+          def tracked(root):
+              out = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, check=True).stdout
+              return {p for p in out.decode("utf-8", "surrogateescape").split("\0") if p and os.path.isfile(os.path.join(root, p))}
+
+          def lines(path):
+              with open(path, "rb") as f:
+                  return f.read().decode("utf-8", "replace").splitlines()
+
+          files, added, deleted = {}, [], []
+          if base:
+              new, old = tracked("."), tracked(old_root)
+              for p in sorted(new):
+                  b = lines(p)
+                  if p not in old:
+                      added.append(p)
+                      files[p] = list(range(1, len(b) + 1))
+                      continue
+                  a = lines(os.path.join(old_root, p))
+                  if a == b:
+                      continue
+                  changed = []
+                  for tag, _, _, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+                      if tag in ("replace", "insert"):
+                          changed.extend(range(j1 + 1, j2 + 1))
+                  files[p] = changed
+              deleted = sorted(old - new)
+              print(f"{len(files)} changed file(s), {len(added)} of them added, {len(deleted)} deleted, against {base}")
+          else:
+              print("::notice::No base commit for this event: there is no new or changed code to compare.")
+          json.dump({"base": base, "files": files, "added": added, "deleted": deleted},
+                    open(os.path.join(tmp, "changed-code.json"), "w"))
+          EOF
+      # Run resource-leak rules
+      - id: s2_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Resource leaks (Semgrep, PMD) · RS-1
+        run: |
+          cat > "$RUNNER_TEMP/gate_policy.py" <<'EOF'
+          """Findings in new or changed code fail the gate. A whole-codebase or configuration shortfall is a warning on
+          pull_request and merge_group events and an error on push and schedule (and any other event)."""
+          import os
+
+          BLOCKING = os.environ.get("GITHUB_EVENT_NAME") not in ("pull_request", "merge_group")
+
+
+          def shortfall(message, where=""):
+              """Reports a shortfall at the event's level; returns True when it blocks."""
+              print(f"::{'error' if BLOCKING else 'warning'}{' ' + where if where else ''}::{message}")
+              return BLOCKING
+          EOF
+      - id: s2_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s2_0.conclusion == 'success' }}
+        name: Resource leaks (Semgrep, PMD) · RS-1 · Install PMD
+        run: |
+          # Several tools of one job install it: the first install (checksum-verified) serves the others.
+          if [ -x "$RUNNER_TEMP/pmd-bin-7.29.0/bin/pmd" ]; then echo "PMD 7.29.0 is installed."; exit 0; fi
+          curl -sSfL -o "$RUNNER_TEMP/pmd.zip" https://github.com/pmd/pmd/releases/download/pmd_releases/7.29.0/pmd-dist-7.29.0-bin.zip
+          echo "d27177c185b837fa57f097e482d1253468aa035379c5eb2671fa0a279109b179  $RUNNER_TEMP/pmd.zip" | sha256sum -c -
+          rm -rf "$RUNNER_TEMP/pmd-bin-7.29.0" && unzip -q "$RUNNER_TEMP/pmd.zip" -d "$RUNNER_TEMP"
+      - id: s2_2
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s2_1.conclusion == 'success' }}
+        name: Resource leaks (Semgrep, PMD) · RS-1 · Write the resource-leak rules
+        run: |
+          mkdir -p "$RUNNER_TEMP/durability-rules"
+          cat > "$RUNNER_TEMP/durability-rules/rs-1-jvm.yaml" <<'EOF'
+          rules:
+            - id: stream-not-closed
+              languages: [java]
+              severity: ERROR
+              message: "Files.lines/list/walk/find and newDirectoryStream hold an open file handle until closed: use try-with-resources"
+              patterns:
+                - pattern-either:
+                    - pattern: 'Files.lines(...)'
+                    - pattern: 'Files.list(...)'
+                    - pattern: 'Files.walk(...)'
+                    - pattern: 'Files.find(...)'
+                    - pattern: 'Files.newDirectoryStream(...)'
+                - pattern-not-inside: |
+                    try ($T $R = $E) { ... }
+                - pattern-not-inside: |
+                    try ($T $R = $E; $T2 $R2 = $E2) { ... }
+                - pattern-not-inside: |
+                    try ($T $R = $E; $T2 $R2 = $E2; $T3 $R3 = $E3) { ... }
+                - pattern-not-inside: 'return Files.$M(...);'
+            - id: resource-not-used-kt
+              languages: [kotlin]
+              severity: ERROR
+              message: "The stream, reader or connection is not closed deterministically: wrap it in .use { }"
+              patterns:
+                - pattern-either:
+                    - pattern: '$F.inputStream()'
+                    - pattern: '$F.outputStream()'
+                    - pattern: '$F.bufferedReader(...)'
+                    - pattern: '$F.bufferedWriter(...)'
+                    - pattern: 'FileInputStream(...)'
+                    - pattern: 'FileOutputStream(...)'
+                    - pattern: 'Files.lines(...)'
+                    - pattern: 'Files.newInputStream(...)'
+                    - pattern: 'Files.newBufferedReader(...)'
+                    - pattern: '$DS.getConnection(...)'
+                - pattern-not-inside: '$X.use { ... }'
+                - pattern-not-inside: '$X.use($Y)'
+                - pattern-not-inside: '$X.useLines { ... }'
+                - pattern-not-inside: '$X.$Y.use { ... }'
+                - pattern-not-inside: '$X.$Y.$Z.use { ... }'
+            - id: source-not-closed-scala
+              languages: [scala]
+              severity: ERROR
+              message: "scala.io.Source keeps the file open until closed: use Using.resource(Source.fromFile(...)) { ... }"
+              patterns:
+                - pattern: 'Source.fromFile(...)'
+                - pattern-not-inside: 'Using(...)(...)'
+                - pattern-not-inside: 'Using.resource(...)(...)'
+                - pattern-not-inside: 'Using.resources(...)(...)'
+          EOF
+      - id: s2_3
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s2_2.conclusion == 'success' }}
+        name: Resource leaks (Semgrep, PMD) · RS-1 · Run the rules and block on findings in new code
+        env:
+          RULES: rs-1-jvm
+          PMD_RULES: category/java/errorprone.xml/CloseResource
+        run: |
+          out="$RUNNER_TEMP/durability/$RULES"
+          rm -rf "$out" && mkdir -p "$out"
+          status=0
+          pipx run --spec semgrep==1.186.0 semgrep scan --metrics=off --disable-version-check --quiet \
+            --config "$RUNNER_TEMP/durability-rules/$RULES.yaml" \
+            --exclude test --exclude tests --exclude __tests__ --exclude __mocks__ --exclude e2e --exclude src/it --exclude fixtures \
+            --exclude testFixtures --exclude '*.test.*' --exclude '*.spec.*' --exclude '*Test.java' --exclude '*Tests.java' --exclude '*Test.kt' \
+            --exclude '*Spec.scala' --exclude '*Test.scala' --exclude '*.d.ts' --exclude node_modules \
+            --json-output="$out/semgrep.json" . || status=$?
+          if [ "$status" -ne 0 ]; then echo "::error::Semgrep failed (exit $status)"; exit "$status"; fi
+          if [ -n "${PMD_RULES:-}" ]; then
+            git ls-files -z -- '*.java' | python3 -I -c 'import re, sys; [print(p) for p in sys.stdin.read().split("\0") if p and not re.search(r"(^|/)(src/test|src/it|test|tests|testFixtures)/", p)]' > "$out/pmd-files.txt"
+            if [ -s "$out/pmd-files.txt" ]; then
+              "$RUNNER_TEMP/pmd-bin-7.29.0/bin/pmd" check --no-progress --no-cache --no-fail-on-violation --file-list "$out/pmd-files.txt" -R "$PMD_RULES" -f json -r "$out/pmd.json"
+            fi
+          fi
+          python3 -I - <<'EOF'
+          import json, os, sys
+
+          tmp = os.environ["RUNNER_TEMP"]
+          sys.path.insert(0, tmp)
+          from gate_policy import shortfall
+
+          out = os.path.join(tmp, "durability", os.environ["RULES"])
+          changed = json.load(open(os.path.join(tmp, "changed-code.json")))
+          touched = {p: set(v) for p, v in changed["files"].items()}
+
+
+          def data(s):
+              return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+          def rel(p):
+              return os.path.normpath(os.path.relpath(p) if os.path.isabs(p) else p)
+
+
+          findings = []  # (path, first line, last line, rule, message)
+          report = json.load(open(os.path.join(out, "semgrep.json")))
+          for e in report.get("errors", []):
+              print(f"Semgrep could not analyse part of the code: {e.get('message', '')[:300]}")
+          for r in report["results"]:
+              findings.append((rel(r["path"]), r["start"]["line"], r["end"]["line"], r["check_id"].rsplit(".", 1)[-1], r["extra"]["message"]))
+          pmd = os.path.join(out, "pmd.json")
+          if os.path.exists(pmd):
+              for f in json.load(open(pmd)).get("files", []):
+                  for v in f["violations"]:
+                      findings.append((rel(f["filename"]), v["beginline"], v["endline"], f"PMD {v['rule']}", v["description"]))
+
+          # A finding is in new or changed code when the change touches a line of the construct it reports.
+          new = [f for f in findings if touched.get(f[0], set()) & set(range(f[1], f[2] + 1))]
+          old = [f for f in findings if f not in new]
+          for path, start, end, rule, message in new:
+              print(f"::error file={path},line={start},endLine={end},title={rule}::{data(message)}")
+          blocking = False
+          if old:
+              print(f"Findings in code this change did not touch ({len(old)}):")
+              for path, start, _, rule, message in old[:50]:
+                  print(f"  {path}:{start} [{rule}] {message}")
+              if len(old) > 50:
+                  print(f"  ... and {len(old) - 50} more")
+              blocking = shortfall(f"{len(old)} finding(s) of these rules in existing code (see the log)")
+          print(f"{len(findings)} finding(s), {len(new)} in new or changed code")
+          print("A reviewed exception can be marked with a 'nosemgrep: <rule id>' comment on its line.")
+          raise SystemExit(1 if new or blocking else 0)
+          EOF
+      # Run blocking-call and structured-concurrency rules
+      - id: s3_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Blocking calls and orphaned tasks (Semgrep) · RS-4
+        run: |
+          cat > "$RUNNER_TEMP/gate_policy.py" <<'EOF'
+          """Findings in new or changed code fail the gate. A whole-codebase or configuration shortfall is a warning on
+          pull_request and merge_group events and an error on push and schedule (and any other event)."""
+          import os
+
+          BLOCKING = os.environ.get("GITHUB_EVENT_NAME") not in ("pull_request", "merge_group")
+
+
+          def shortfall(message, where=""):
+              """Reports a shortfall at the event's level; returns True when it blocks."""
+              print(f"::{'error' if BLOCKING else 'warning'}{' ' + where if where else ''}::{message}")
+              return BLOCKING
+          EOF
+      - id: s3_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s3_0.conclusion == 'success' }}
+        name: Blocking calls and orphaned tasks (Semgrep) · RS-4 · Write the blocking-call rules
+        run: |
+          mkdir -p "$RUNNER_TEMP/durability-rules"
+          cat > "$RUNNER_TEMP/durability-rules/rs-4-jvm.yaml" <<'EOF'
+          rules:
+            - id: blocking-in-reactive
+              languages: [java]
+              severity: ERROR
+              message: "Blocking call in reactive code (a method returning Mono or Flux) blocks an event-loop thread: stay non-blocking or move the work to Schedulers.boundedElastic()"
+              patterns:
+                - pattern-either:
+                    - pattern-inside: |
+                        Mono<$T> $M(...) { ... }
+                    - pattern-inside: |
+                        Flux<$T> $M(...) { ... }
+                - pattern-either:
+                    - pattern: '$X.block()'
+                    - pattern: '$X.block($D)'
+                    - pattern: '$X.blockFirst(...)'
+                    - pattern: '$X.blockLast(...)'
+                    - pattern: 'Thread.sleep(...)'
+                - pattern-not-inside: '$P.subscribeOn(...)'
+            - id: orphaned-async-task
+              languages: [java]
+              severity: ERROR
+              message: "Fire-and-forget task: its result and failures are dropped and nothing stops it on shutdown; run it on a managed executor and keep the future"
+              patterns:
+                - pattern-either:
+                    - pattern: 'CompletableFuture.runAsync(...);'
+                    - pattern: 'CompletableFuture.supplyAsync(...);'
+                    - pattern: 'new Thread(...).start();'
+                - pattern-not: '$T $V = CompletableFuture.$M(...);'
+                - pattern-not: '$V = CompletableFuture.$M(...);'
+                - pattern-not: 'return CompletableFuture.$M(...);'
+            - id: blocking-in-coroutine
+              languages: [kotlin]
+              severity: ERROR
+              message: "Blocking call in a suspend function blocks the coroutine dispatcher: use delay() or withContext(Dispatchers.IO)"
+              patterns:
+                - pattern-inside: |
+                    suspend fun $M(...) { ... }
+                - pattern-either:
+                    - pattern: 'Thread.sleep(...)'
+                    - pattern: 'runBlocking { ... }'
+                    - pattern: '$X.block()'
+                - pattern-not-inside: 'withContext(...) { ... }'
+            - id: orphaned-coroutine
+              languages: [kotlin]
+              severity: ERROR
+              message: "GlobalScope coroutines are not tied to any lifecycle: launch them in a structured scope"
+              pattern-either:
+                - pattern: 'GlobalScope.launch { ... }'
+                - pattern: 'GlobalScope.launch(...) { ... }'
+                - pattern: 'GlobalScope.async { ... }'
+                - pattern: 'GlobalScope.async(...) { ... }'
+            - id: blocking-in-future-scala
+              languages: [scala]
+              severity: ERROR
+              message: "Await.result or Thread.sleep inside a Future blocks a pool thread: compose with map/flatMap instead"
+              patterns:
+                - pattern-inside: 'Future { ... }'
+                - pattern-either:
+                    - pattern: 'Await.result(...)'
+                    - pattern: 'Await.ready(...)'
+                    - pattern: 'Thread.sleep(...)'
+                - pattern-not-inside: 'blocking { ... }'
+          EOF
+      - id: s3_2
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s3_1.conclusion == 'success' }}
+        name: Blocking calls and orphaned tasks (Semgrep) · RS-4 · Run the rules and block on findings in new code
+        env:
+          RULES: rs-4-jvm
+        run: |
+          out="$RUNNER_TEMP/durability/$RULES"
+          rm -rf "$out" && mkdir -p "$out"
+          status=0
+          pipx run --spec semgrep==1.186.0 semgrep scan --metrics=off --disable-version-check --quiet \
+            --config "$RUNNER_TEMP/durability-rules/$RULES.yaml" \
+            --exclude test --exclude tests --exclude __tests__ --exclude __mocks__ --exclude e2e --exclude src/it --exclude fixtures \
+            --exclude testFixtures --exclude '*.test.*' --exclude '*.spec.*' --exclude '*Test.java' --exclude '*Tests.java' --exclude '*Test.kt' \
+            --exclude '*Spec.scala' --exclude '*Test.scala' --exclude '*.d.ts' --exclude node_modules \
+            --json-output="$out/semgrep.json" . || status=$?
+          if [ "$status" -ne 0 ]; then echo "::error::Semgrep failed (exit $status)"; exit "$status"; fi
+          if [ -n "${PMD_RULES:-}" ]; then
+            git ls-files -z -- '*.java' | python3 -I -c 'import re, sys; [print(p) for p in sys.stdin.read().split("\0") if p and not re.search(r"(^|/)(src/test|src/it|test|tests|testFixtures)/", p)]' > "$out/pmd-files.txt"
+            if [ -s "$out/pmd-files.txt" ]; then
+              "$RUNNER_TEMP/pmd-bin-7.29.0/bin/pmd" check --no-progress --no-cache --no-fail-on-violation --file-list "$out/pmd-files.txt" -R "$PMD_RULES" -f json -r "$out/pmd.json"
+            fi
+          fi
+          python3 -I - <<'EOF'
+          import json, os, sys
+
+          tmp = os.environ["RUNNER_TEMP"]
+          sys.path.insert(0, tmp)
+          from gate_policy import shortfall
+
+          out = os.path.join(tmp, "durability", os.environ["RULES"])
+          changed = json.load(open(os.path.join(tmp, "changed-code.json")))
+          touched = {p: set(v) for p, v in changed["files"].items()}
+
+
+          def data(s):
+              return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+          def rel(p):
+              return os.path.normpath(os.path.relpath(p) if os.path.isabs(p) else p)
+
+
+          findings = []  # (path, first line, last line, rule, message)
+          report = json.load(open(os.path.join(out, "semgrep.json")))
+          for e in report.get("errors", []):
+              print(f"Semgrep could not analyse part of the code: {e.get('message', '')[:300]}")
+          for r in report["results"]:
+              findings.append((rel(r["path"]), r["start"]["line"], r["end"]["line"], r["check_id"].rsplit(".", 1)[-1], r["extra"]["message"]))
+          pmd = os.path.join(out, "pmd.json")
+          if os.path.exists(pmd):
+              for f in json.load(open(pmd)).get("files", []):
+                  for v in f["violations"]:
+                      findings.append((rel(f["filename"]), v["beginline"], v["endline"], f"PMD {v['rule']}", v["description"]))
+
+          # A finding is in new or changed code when the change touches a line of the construct it reports.
+          new = [f for f in findings if touched.get(f[0], set()) & set(range(f[1], f[2] + 1))]
+          old = [f for f in findings if f not in new]
+          for path, start, end, rule, message in new:
+              print(f"::error file={path},line={start},endLine={end},title={rule}::{data(message)}")
+          blocking = False
+          if old:
+              print(f"Findings in code this change did not touch ({len(old)}):")
+              for path, start, _, rule, message in old[:50]:
+                  print(f"  {path}:{start} [{rule}] {message}")
+              if len(old) > 50:
+                  print(f"  ... and {len(old) - 50} more")
+              blocking = shortfall(f"{len(old)} finding(s) of these rules in existing code (see the log)")
+          print(f"{len(findings)} finding(s), {len(new)} in new or changed code")
+          print("A reviewed exception can be marked with a 'nosemgrep: <rule id>' comment on its line.")
+          raise SystemExit(1 if new or blocking else 0)
+          EOF
+      # Run unbounded-query and missing-limit rules
+      - id: s4_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Unbounded queries and payloads (Semgrep) · OL-1
+        run: |
+          cat > "$RUNNER_TEMP/gate_policy.py" <<'EOF'
+          """Findings in new or changed code fail the gate. A whole-codebase or configuration shortfall is a warning on
+          pull_request and merge_group events and an error on push and schedule (and any other event)."""
+          import os
+
+          BLOCKING = os.environ.get("GITHUB_EVENT_NAME") not in ("pull_request", "merge_group")
+
+
+          def shortfall(message, where=""):
+              """Reports a shortfall at the event's level; returns True when it blocks."""
+              print(f"::{'error' if BLOCKING else 'warning'}{' ' + where if where else ''}::{message}")
+              return BLOCKING
+          EOF
+      - id: s4_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s4_0.conclusion == 'success' }}
+        name: Unbounded queries and payloads (Semgrep) · OL-1 · Write the unbounded-query rules
+        run: |
+          mkdir -p "$RUNNER_TEMP/durability-rules"
+          cat > "$RUNNER_TEMP/durability-rules/ol-1-jvm.yaml" <<'EOF'
+          rules:
+            - id: unbounded-find-all
+              languages: [java, kotlin]
+              severity: ERROR
+              message: "findAll() without a Pageable loads the whole table into memory: page it (findAll(Pageable)) or bound the query"
+              patterns:
+                - pattern-either:
+                    - pattern: '$REPO.findAll()'
+                    - pattern: '$REPO.findAll(Sort.by(...))'
+                    - pattern: '$REPO.findAll($SPEC, Sort.by(...))'
+                - metavariable-regex: { metavariable: $REPO, regex: '(?i)^(this\.)?\w*(repository|repo)$' }
+            - id: unbounded-result-list
+              languages: [java, kotlin]
+              severity: ERROR
+              message: "getResultList() without setMaxResults loads every matching row: set setMaxResults(...) (or page the query)"
+              patterns:
+                - pattern: '$Q.getResultList()'
+                - metavariable-regex: { metavariable: $Q, regex: '(?s)^(?!.*setMaxResults).*create(Native|Named)?Query.*$' }
+            - id: unbounded-jdbc-list
+              languages: [java, kotlin]
+              severity: ERROR
+              message: "SELECT without LIMIT/FETCH FIRST/TOP into a list loads every matching row: bound the query"
+              patterns:
+                - pattern-either:
+                    - pattern: '$J.queryForList("$SQL", ...)'
+                    - pattern: '$J.query("$SQL", ...)'
+                - metavariable-regex: { metavariable: $J, regex: '(?i)^(this\.)?\w*jdbc\w*$' }
+                - metavariable-regex: { metavariable: $SQL, regex: '(?is)^\s*select\b(?!.*\b(limit|fetch\s+first|fetch\s+next|top|rownum)\b)(?!.*\bwhere\b.*=\s*[?:]).*$' }
+          EOF
+      - id: s4_2
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s4_1.conclusion == 'success' }}
+        name: Unbounded queries and payloads (Semgrep) · OL-1 · Run the rules and block on findings in new code
+        env:
+          RULES: ol-1-jvm
+        run: |
+          out="$RUNNER_TEMP/durability/$RULES"
+          rm -rf "$out" && mkdir -p "$out"
+          status=0
+          pipx run --spec semgrep==1.186.0 semgrep scan --metrics=off --disable-version-check --quiet \
+            --config "$RUNNER_TEMP/durability-rules/$RULES.yaml" \
+            --exclude test --exclude tests --exclude __tests__ --exclude __mocks__ --exclude e2e --exclude src/it --exclude fixtures \
+            --exclude testFixtures --exclude '*.test.*' --exclude '*.spec.*' --exclude '*Test.java' --exclude '*Tests.java' --exclude '*Test.kt' \
+            --exclude '*Spec.scala' --exclude '*Test.scala' --exclude '*.d.ts' --exclude node_modules \
+            --json-output="$out/semgrep.json" . || status=$?
+          if [ "$status" -ne 0 ]; then echo "::error::Semgrep failed (exit $status)"; exit "$status"; fi
+          if [ -n "${PMD_RULES:-}" ]; then
+            git ls-files -z -- '*.java' | python3 -I -c 'import re, sys; [print(p) for p in sys.stdin.read().split("\0") if p and not re.search(r"(^|/)(src/test|src/it|test|tests|testFixtures)/", p)]' > "$out/pmd-files.txt"
+            if [ -s "$out/pmd-files.txt" ]; then
+              "$RUNNER_TEMP/pmd-bin-7.29.0/bin/pmd" check --no-progress --no-cache --no-fail-on-violation --file-list "$out/pmd-files.txt" -R "$PMD_RULES" -f json -r "$out/pmd.json"
+            fi
+          fi
+          python3 -I - <<'EOF'
+          import json, os, sys
+
+          tmp = os.environ["RUNNER_TEMP"]
+          sys.path.insert(0, tmp)
+          from gate_policy import shortfall
+
+          out = os.path.join(tmp, "durability", os.environ["RULES"])
+          changed = json.load(open(os.path.join(tmp, "changed-code.json")))
+          touched = {p: set(v) for p, v in changed["files"].items()}
+
+
+          def data(s):
+              return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+          def rel(p):
+              return os.path.normpath(os.path.relpath(p) if os.path.isabs(p) else p)
+
+
+          findings = []  # (path, first line, last line, rule, message)
+          report = json.load(open(os.path.join(out, "semgrep.json")))
+          for e in report.get("errors", []):
+              print(f"Semgrep could not analyse part of the code: {e.get('message', '')[:300]}")
+          for r in report["results"]:
+              findings.append((rel(r["path"]), r["start"]["line"], r["end"]["line"], r["check_id"].rsplit(".", 1)[-1], r["extra"]["message"]))
+          pmd = os.path.join(out, "pmd.json")
+          if os.path.exists(pmd):
+              for f in json.load(open(pmd)).get("files", []):
+                  for v in f["violations"]:
+                      findings.append((rel(f["filename"]), v["beginline"], v["endline"], f"PMD {v['rule']}", v["description"]))
+
+          # A finding is in new or changed code when the change touches a line of the construct it reports.
+          new = [f for f in findings if touched.get(f[0], set()) & set(range(f[1], f[2] + 1))]
+          old = [f for f in findings if f not in new]
+          for path, start, end, rule, message in new:
+              print(f"::error file={path},line={start},endLine={end},title={rule}::{data(message)}")
+          blocking = False
+          if old:
+              print(f"Findings in code this change did not touch ({len(old)}):")
+              for path, start, _, rule, message in old[:50]:
+                  print(f"  {path}:{start} [{rule}] {message}")
+              if len(old) > 50:
+                  print(f"  ... and {len(old) - 50} more")
+              blocking = shortfall(f"{len(old)} finding(s) of these rules in existing code (see the log)")
+          print(f"{len(findings)} finding(s), {len(new)} in new or changed code")
+          print("A reviewed exception can be marked with a 'nosemgrep: <rule id>' comment on its line.")
+          raise SystemExit(1 if new or blocking else 0)
+          EOF
+      # Run concurrency static analysis
+      - id: s5_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Shared mutable state (Semgrep, PMD) · CC-1
+        run: |
+          cat > "$RUNNER_TEMP/gate_policy.py" <<'EOF'
+          """Findings in new or changed code fail the gate. A whole-codebase or configuration shortfall is a warning on
+          pull_request and merge_group events and an error on push and schedule (and any other event)."""
+          import os
+
+          BLOCKING = os.environ.get("GITHUB_EVENT_NAME") not in ("pull_request", "merge_group")
+
+
+          def shortfall(message, where=""):
+              """Reports a shortfall at the event's level; returns True when it blocks."""
+              print(f"::{'error' if BLOCKING else 'warning'}{' ' + where if where else ''}::{message}")
+              return BLOCKING
+          EOF
+      - id: s5_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s5_0.conclusion == 'success' }}
+        name: Shared mutable state (Semgrep, PMD) · CC-1 · Install PMD
+        run: |
+          # Several tools of one job install it: the first install (checksum-verified) serves the others.
+          if [ -x "$RUNNER_TEMP/pmd-bin-7.29.0/bin/pmd" ]; then echo "PMD 7.29.0 is installed."; exit 0; fi
+          curl -sSfL -o "$RUNNER_TEMP/pmd.zip" https://github.com/pmd/pmd/releases/download/pmd_releases/7.29.0/pmd-dist-7.29.0-bin.zip
+          echo "d27177c185b837fa57f097e482d1253468aa035379c5eb2671fa0a279109b179  $RUNNER_TEMP/pmd.zip" | sha256sum -c -
+          rm -rf "$RUNNER_TEMP/pmd-bin-7.29.0" && unzip -q "$RUNNER_TEMP/pmd.zip" -d "$RUNNER_TEMP"
+      - id: s5_2
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s5_1.conclusion == 'success' }}
+        name: Shared mutable state (Semgrep, PMD) · CC-1 · Write the shared-state rules
+        run: |
+          mkdir -p "$RUNNER_TEMP/durability-rules"
+          cat > "$RUNNER_TEMP/durability-rules/cc-1-jvm.yaml" <<'EOF'
+          rules:
+            - id: mutable-field-in-singleton
+              languages: [java]
+              severity: ERROR
+              message: "A singleton bean field is written outside construction: every request shares it. Keep request state local, or make the field thread-safe (final with an atomic or concurrent type)"
+              patterns:
+                - pattern-either:
+                    - pattern-inside: |
+                        @$ANN(...)
+                        class $C { ... }
+                - metavariable-regex: { metavariable: $ANN, regex: '^(Service|Component|RestController|Controller|Repository|Configuration)$' }
+                - pattern-inside: |
+                    $RET $M(...) { ... }
+                - metavariable-regex: { metavariable: $M, regex: '^(?!set[A-Z]|init\b|initialize\b|afterPropertiesSet\b).*$' }
+                - pattern-not-inside: |
+                    @PostConstruct
+                    $RET $M(...) { ... }
+                - pattern-not-inside: |
+                    @Autowired
+                    $RET $M(...) { ... }
+                - pattern-not-inside: |
+                    @Value(...)
+                    $RET $M(...) { ... }
+                - pattern-not-inside: |
+                    @Inject
+                    $RET $M(...) { ... }
+                - pattern-not-inside: |
+                    @Bean
+                    $RET $M(...) { ... }
+                - pattern-not-inside: |
+                    @EventListener(...)
+                    $RET $M(...) { ... }
+                - pattern-not-inside: |
+                    synchronized $RET $M(...) { ... }
+                - pattern-not-inside: |
+                    synchronized ($L) { ... }
+                - pattern-either:
+                    - pattern: 'this.$F = $V'
+                    - pattern: 'this.$F++'
+                    - pattern: 'this.$F += $V'
+                    - patterns:
+                        - pattern-inside: |
+                            class $C2 { ... $FT $F; ... }
+                        - pattern-either:
+                            - pattern: '$F = $V'
+                            - pattern: '$F++'
+                            - pattern: '$F--'
+                            - pattern: '$F += $V'
+                        - pattern-not-inside: |
+                            $RET $M(..., $PT $F, ...) { ... }
+            - id: mutable-property-in-singleton-kt
+              languages: [kotlin]
+              severity: ERROR
+              message: "A singleton's mutable property is written outside construction: every caller shares it. Keep request state local, or use an atomic or concurrent type"
+              patterns:
+                - pattern-either:
+                    - patterns:
+                        - pattern-either:
+                            - pattern-inside: |
+                                @$ANN
+                                class $C(...) {
+                                  ...
+                                }
+                            - pattern-inside: |
+                                @$ANN
+                                class $C {
+                                  ...
+                                }
+                        - metavariable-regex: { metavariable: $ANN, regex: '^(Service|Component|RestController|Controller|Repository|Configuration)$' }
+                    - pattern-inside: |
+                        object $OBJ {
+                          ...
+                        }
+                - pattern-inside: |
+                    fun $M(...) { ... }
+                - pattern-either:
+                    - pattern: 'this.$F = $V'
+                    - pattern: 'this.$F++'
+                    - pattern: 'this.$F += $V'
+                    - patterns:
+                        - pattern-either:
+                            - pattern-inside: |
+                                class $C2(...) {
+                                  ...
+                                  var $F = $I
+                                  ...
+                                }
+                            - pattern-inside: |
+                                class $C2 {
+                                  ...
+                                  var $F = $I
+                                  ...
+                                }
+                            - pattern-inside: |
+                                object $O2 {
+                                  ...
+                                  var $F = $I
+                                  ...
+                                }
+                            - pattern-inside: |
+                                class $C2(...) {
+                                  ...
+                                  private var $F = $I
+                                  ...
+                                }
+                            - pattern-inside: |
+                                class $C2 {
+                                  ...
+                                  private var $F = $I
+                                  ...
+                                }
+                        - pattern-either:
+                            - pattern: '$F = $V'
+                            - pattern: '$F++'
+                            - pattern: '$F += $V'
+            - id: mutable-object-state-scala
+              languages: [scala]
+              severity: ERROR
+              message: "A var in a singleton object is shared by every caller: use an immutable value, an AtomicReference or a Ref"
+              patterns:
+                - pattern-inside: |
+                    object $O { ... }
+                - pattern-regex: '(?m)^\s*(?:(?:private|protected)(?:\[\w+\])?\s+)?var\s+\w+'
+                - pattern-not-inside: |
+                    def $M(...) = { ... }
+                - pattern-not-inside: |
+                    def $M(...): $R = { ... }
+          EOF
+      - id: s5_3
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s5_2.conclusion == 'success' }}
+        name: Shared mutable state (Semgrep, PMD) · CC-1 · Run the rules and block on findings in new code
+        env:
+          RULES: cc-1-jvm
+          PMD_RULES: category/java/multithreading.xml/DoubleCheckedLocking,category/java/multithreading.xml/NonThreadSafeSingleton,category/java/multithreading.xml/UnsynchronizedStaticFormatter,category/java/design.xml/MutableStaticState
+        run: |
+          out="$RUNNER_TEMP/durability/$RULES"
+          rm -rf "$out" && mkdir -p "$out"
+          status=0
+          pipx run --spec semgrep==1.186.0 semgrep scan --metrics=off --disable-version-check --quiet \
+            --config "$RUNNER_TEMP/durability-rules/$RULES.yaml" \
+            --exclude test --exclude tests --exclude __tests__ --exclude __mocks__ --exclude e2e --exclude src/it --exclude fixtures \
+            --exclude testFixtures --exclude '*.test.*' --exclude '*.spec.*' --exclude '*Test.java' --exclude '*Tests.java' --exclude '*Test.kt' \
+            --exclude '*Spec.scala' --exclude '*Test.scala' --exclude '*.d.ts' --exclude node_modules \
+            --json-output="$out/semgrep.json" . || status=$?
+          if [ "$status" -ne 0 ]; then echo "::error::Semgrep failed (exit $status)"; exit "$status"; fi
+          if [ -n "${PMD_RULES:-}" ]; then
+            git ls-files -z -- '*.java' | python3 -I -c 'import re, sys; [print(p) for p in sys.stdin.read().split("\0") if p and not re.search(r"(^|/)(src/test|src/it|test|tests|testFixtures)/", p)]' > "$out/pmd-files.txt"
+            if [ -s "$out/pmd-files.txt" ]; then
+              "$RUNNER_TEMP/pmd-bin-7.29.0/bin/pmd" check --no-progress --no-cache --no-fail-on-violation --file-list "$out/pmd-files.txt" -R "$PMD_RULES" -f json -r "$out/pmd.json"
+            fi
+          fi
+          python3 -I - <<'EOF'
+          import json, os, sys
+
+          tmp = os.environ["RUNNER_TEMP"]
+          sys.path.insert(0, tmp)
+          from gate_policy import shortfall
+
+          out = os.path.join(tmp, "durability", os.environ["RULES"])
+          changed = json.load(open(os.path.join(tmp, "changed-code.json")))
+          touched = {p: set(v) for p, v in changed["files"].items()}
+
+
+          def data(s):
+              return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+          def rel(p):
+              return os.path.normpath(os.path.relpath(p) if os.path.isabs(p) else p)
+
+
+          findings = []  # (path, first line, last line, rule, message)
+          report = json.load(open(os.path.join(out, "semgrep.json")))
+          for e in report.get("errors", []):
+              print(f"Semgrep could not analyse part of the code: {e.get('message', '')[:300]}")
+          for r in report["results"]:
+              findings.append((rel(r["path"]), r["start"]["line"], r["end"]["line"], r["check_id"].rsplit(".", 1)[-1], r["extra"]["message"]))
+          pmd = os.path.join(out, "pmd.json")
+          if os.path.exists(pmd):
+              for f in json.load(open(pmd)).get("files", []):
+                  for v in f["violations"]:
+                      findings.append((rel(f["filename"]), v["beginline"], v["endline"], f"PMD {v['rule']}", v["description"]))
+
+          # A finding is in new or changed code when the change touches a line of the construct it reports.
+          new = [f for f in findings if touched.get(f[0], set()) & set(range(f[1], f[2] + 1))]
+          old = [f for f in findings if f not in new]
+          for path, start, end, rule, message in new:
+              print(f"::error file={path},line={start},endLine={end},title={rule}::{data(message)}")
+          blocking = False
+          if old:
+              print(f"Findings in code this change did not touch ({len(old)}):")
+              for path, start, _, rule, message in old[:50]:
+                  print(f"  {path}:{start} [{rule}] {message}")
+              if len(old) > 50:
+                  print(f"  ... and {len(old) - 50} more")
+              blocking = shortfall(f"{len(old)} finding(s) of these rules in existing code (see the log)")
+          print(f"{len(findings)} finding(s), {len(new)} in new or changed code")
+          print("A reviewed exception can be marked with a 'nosemgrep: <rule id>' comment on its line.")
+          raise SystemExit(1 if new or blocking else 0)
+          EOF
+      # Run logging and error-handling rules for sensitive data
+      # List entry points without schema validation
+      # Run SAST injection rules
+      # Run static analysis on the pull request and block the merge on high or critical security findings and on major maintainability issues in new code
+      - id: s6_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Semgrep · CF-2, IN-1, IN-2, VM-1, AN-5
+        run: |
+          cfg=(--config p/default --config p/java --config p/kotlin --config p/scala --config p/insecure-transport --config p/jwt)
+          if [ -d .semgrep ]; then cfg+=(--config .semgrep); fi
+          pipx run --spec semgrep==1.186.0 semgrep scan --metrics=off "${cfg[@]}" --json-output=semgrep.json
+      - id: s6_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s6_0.conclusion == 'success' }}
+        name: Semgrep · CF-2, IN-1, IN-2, VM-1, AN-5 · Load the gate policy
+        run: |
+          cat > "$RUNNER_TEMP/gate_policy.py" <<'EOF'
+          """Findings in new or changed code fail the gate. A whole-codebase or configuration shortfall is a warning on
+          pull_request and merge_group events and an error on push and schedule (and any other event)."""
+          import os
+
+          BLOCKING = os.environ.get("GITHUB_EVENT_NAME") not in ("pull_request", "merge_group")
+
+
+          def shortfall(message, where=""):
+              """Reports a shortfall at the event's level; returns True when it blocks."""
+              print(f"::{'error' if BLOCKING else 'warning'}{' ' + where if where else ''}::{message}")
+              return BLOCKING
+          EOF
+      - id: s6_2
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s6_1.conclusion == 'success' }}
+        name: Semgrep · CF-2, IN-1, IN-2, VM-1, AN-5 · Block on high or critical findings in the change
+        run: |
+          python3 -I - <<'EOF'
+          import json, os, sys
+
+          tmp = os.environ["RUNNER_TEMP"]
+          sys.path.insert(0, tmp)
+          from gate_policy import shortfall
+
+          def data(s):
+              return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          def prop(s):
+              return data(str(s)).replace(":", "%3A").replace(",", "%2C")
+
+          changed = json.load(open(os.path.join(tmp, "changed-code.json")))
+          added = set(changed["added"])
+          lines = {p: set(n) for p, n in changed["files"].items()}
+
+          def in_change(r):
+              path = os.path.normpath(r["path"])
+              if path in added:
+                  return True
+              start = r["start"]["line"]
+              end = (r.get("end") or {}).get("line", start)
+              return any(n in lines.get(path, ()) for n in range(start, end + 1))
+
+          results = json.load(open("semgrep.json"))["results"]
+          blocking = [r for r in results if r["extra"].get("severity") in ("ERROR", "HIGH", "CRITICAL")]
+          new = [r for r in blocking if in_change(r)]
+          old = [r for r in blocking if not in_change(r)]
+          blocked = bool(new)
+          for r in new:
+              print(f'::error file={prop(r["path"])},line={r["start"]["line"]},title={prop(r["check_id"])}::{data(r["extra"]["message"])}')
+          # Findings this change did not introduce are a whole-codebase shortfall.
+          for r in old:
+              blocked = shortfall(data(r["extra"]["message"]), f'file={prop(r["path"])},line={r["start"]["line"]},title={prop(r["check_id"])}') or blocked
+          print(f"{len(results)} finding(s), {len(blocking)} of high or critical severity, {len(new)} of them in this change")
+          raise SystemExit(1 if blocked else 0)
+          EOF
+      # Run static analysis on the pull request and block the merge on high or critical security findings and on major maintainability issues in new code
+      - id: s7_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Maintainability gate (PMD) · VM-1, AN-5
+        run: |
+          # Several tools of one job install it: the first install (checksum-verified) serves the others.
+          if [ -x "$RUNNER_TEMP/pmd-bin-7.29.0/bin/pmd" ]; then echo "PMD 7.29.0 is installed."; exit 0; fi
+          curl -sSfL -o "$RUNNER_TEMP/pmd.zip" https://github.com/pmd/pmd/releases/download/pmd_releases/7.29.0/pmd-dist-7.29.0-bin.zip
+          echo "d27177c185b837fa57f097e482d1253468aa035379c5eb2671fa0a279109b179  $RUNNER_TEMP/pmd.zip" | sha256sum -c -
+          rm -rf "$RUNNER_TEMP/pmd-bin-7.29.0" && unzip -q "$RUNNER_TEMP/pmd.zip" -d "$RUNNER_TEMP"
+      - id: s7_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s7_0.conclusion == 'success' }}
+        name: Maintainability gate (PMD) · VM-1, AN-5 · Block on major maintainability issues in new code
+        env:
+          RULES: category/java/design.xml/CognitiveComplexity,category/java/design.xml/CyclomaticComplexity,category/java/design.xml/NPathComplexity,category/java/design.xml/ExcessiveParameterList,category/java/design.xml/AvoidDeeplyNestedIfStmts,category/java/design.xml/CollapsibleIfStatements,category/java/design.xml/SimplifyBooleanReturns,category/java/design.xml/NcssCount,category/java/errorprone.xml/EmptyCatchBlock,category/java/bestpractices.xml/UnusedPrivateField,category/java/bestpractices.xml/UnusedPrivateMethod,category/java/bestpractices.xml/UnusedLocalVariable,category/java/bestpractices.xml/UnusedAssignment
+        run: |
+          python3 -I - <<'EOF'
+          import json, os
+
+          tmp = os.environ["RUNNER_TEMP"]
+          changed = json.load(open(os.path.join(tmp, "changed-code.json")))["files"]
+          with open(os.path.join(tmp, "gate-java.txt"), "w") as java, open(os.path.join(tmp, "gate-other.txt"), "w") as other:
+              for path, lines in sorted(changed.items()):
+                  if lines and os.path.isfile(path):
+                      if path.endswith(".java"):
+                          print(path, file=java)
+                      if path.endswith((".java", ".kt", ".scala")):
+                          print(path, file=other)
+          EOF
+          rm -f "$RUNNER_TEMP/gate-pmd.json" "$RUNNER_TEMP/gate-lizard.csv"
+          if [ -s "$RUNNER_TEMP/gate-java.txt" ]; then
+            "$RUNNER_TEMP/pmd-bin-7.29.0/bin/pmd" check --no-progress --no-cache --no-fail-on-violation --file-list "$RUNNER_TEMP/gate-java.txt" -R "$RULES" -f json -r "$RUNNER_TEMP/gate-pmd.json"
+          fi
+          if [ -s "$RUNNER_TEMP/gate-other.txt" ]; then
+            pipx run --spec lizard==1.26.1 lizard --csv -i -1 -f "$RUNNER_TEMP/gate-other.txt" > "$RUNNER_TEMP/gate-lizard.csv"
+          fi
+          python3 -I - <<'EOF'
+          import csv, json, os
+
+          tmp = os.environ["RUNNER_TEMP"]
+          changed = json.load(open(os.path.join(tmp, "changed-code.json")))["files"]
+          # Method-level PMD rules report on the method's name: they count when the change touches any line of it.
+          WIDE = {"CognitiveComplexity", "CyclomaticComplexity", "NPathComplexity", "NcssCount", "ExcessiveParameterList"}
+          bad = 0
+          rows = list(csv.reader(open(os.path.join(tmp, "gate-lizard.csv")))) if os.path.exists(os.path.join(tmp, "gate-lizard.csv")) else []
+          functions = {}
+          for row in rows:
+              functions.setdefault(row[6], []).append((int(row[9]), int(row[10])))
+
+          def enclosing(functions, path, line):
+              """The line range of the innermost function around the line (lizard), or None."""
+              around = [(s, e) for s, e in functions.get(path, []) if s <= line <= e]
+              return min(around, key=lambda r: r[1] - r[0]) if around else None
+
+          def touches(path, start, end):
+              return bool(set(range(start, end + 1)) & set(changed.get(path, [])))
+
+          pmd = os.path.join(tmp, "gate-pmd.json")
+          if os.path.exists(pmd):
+              report = json.load(open(pmd))
+              for e in report.get("processingErrors", []):
+                  print(f"::warning file={e.get('filename')}::PMD could not analyse the file: {e.get('message')}")
+              for f in report.get("files", []):
+                  for v in f["violations"]:
+                      start, end = v["beginline"], v["endline"]
+                      if v["rule"] in WIDE:
+                          start, end = enclosing(functions, f["filename"], start) or (start, end)
+                      if touches(f["filename"], start, end):
+                          bad += 1
+                          print(f"::error file={f['filename']},line={v['beginline']},title=PMD {v['rule']}::{v['description']}")
+          for row in rows:
+              ccn, params, path, name, start, end = int(row[1]), int(row[3]), row[6], row[7], int(row[9]), int(row[10])
+              if path.endswith((".kt", ".scala")) and touches(path, start, end) and (ccn > 15 or params > 7):
+                  bad += 1
+                  print(f"::error file={path},line={start}::{name}: cyclomatic complexity {ccn} (max 15), {params} parameters (max 7)")
+          print(f"{bad} major maintainability issue(s) in new or changed code")
+          raise SystemExit(1 if bad else 0)
+          EOF
+      # Run configuration rules for hardcoded hosts, credentials, limits, and switches
+      - id: s8_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Hardcoded configuration · MD-1
+        env:
+          EXT: .java,.kt,.scala
+        run: |
+          python3 -I - <<'EOF'
+          import json, os, re
+
+          RULES = {
+              "host": re.compile(r"""["'`](?:https?|wss?|ftp|amqps?|rediss?|mongodb(?:\+srv)?|postgres(?:ql)?|mysql|jdbc:[a-z]+(?::[a-z]+)?|kafka|nats)://(?!(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])\b)(?!(?:[\w-]+\.)*(?:example\.(?:com|org|net)|[\w-]+\.(?:test|invalid|local|localhost|example)|w3\.org|xmlns\.com|json-schema\.org|schema\.org|apache\.org|opensource\.org)(?![\w.-]))[\w-]+(?:\.[\w-]+)+""", re.I),
+              "IP address": re.compile(r"""["'`](?!127\.0\.0\.1\b|0\.0\.0\.0\b)(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?["'`/]"""),
+              "credential": re.compile(r"""(?i)\b[\w$]*(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|token|credentials?)["']?\s*[:=]\s*["'](?![$<{])[^"'\s]{4,}["']"""),
+          }
+          # Limits and switches: only constants (a top-level exported or UPPER_CASE const; static final; const val;
+          # Scala final val or a capitalised val) whose name has a limit or switch word as a whole camelCase or
+          # snake_case segment, set to a number or a boolean literal. Local variables are not configuration.
+          CONSTANT = [
+              (re.compile(r"""^(export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(.+?)\s*;?\s*(?://.*)?$"""), "js"),
+              (re.compile(r"""\bstatic\s+final\s+[\w<>\[\],.? ]+?\s+([A-Za-z_$][\w$]*)\s*=\s*(.+?)\s*;"""), "java"),
+              (re.compile(r"""^\s*(?:(?:private|internal|public|protected)\s+)?const\s+val\s+(\w+)\s*(?::\s*\w+)?\s*=\s*(.+?)\s*(?://.*)?$"""), "kotlin"),
+              (re.compile(r"""^\s*(?:(?:private|protected)(?:\[\w+\])?\s+)?(?:(final)\s+)?val\s+(\w+)\s*(?::\s*\w+)?\s*=\s*(.+?)\s*(?://.*)?$"""), "scala"),
+          ]
+          NUMBER = re.compile(r"""-?\d[\d_]*(?:\.\d+)?[LlFfDd]?(?:\s*\*\s*\d[\d_]*(?:\.\d+)?[LlFfDd]?)*""")
+          LIMIT = {"timeout", "ttl", "retries", "retry", "attempts", "pool", "concurrency", "threads", "workers", "port", "limit", "quota"}
+          SWITCH = {"enable", "enabled", "disable", "disabled", "feature", "toggle", "flag"}
+
+          def constant(line, ext):
+              for rule, kind in CONSTANT:
+                  if (kind == "js") != (ext in (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")):
+                      continue
+                  if (kind == "kotlin" and ext != ".kt") or (kind == "scala" and ext != ".scala"):
+                      continue
+                  m = rule.search(line)
+                  if not m:
+                      continue
+                  if kind == "js":
+                      if not (m.group(1) or re.fullmatch(r"[A-Z][A-Z0-9_]*", m.group(2))):
+                          continue
+                      return m.group(2), m.group(3)
+                  if kind == "scala":
+                      if not (m.group(1) or m.group(2)[0].isupper()):
+                          continue
+                      return m.group(2), m.group(3)
+                  return m.group(1), m.group(2)
+              return None
+
+          def setting(line, ext):
+              found = constant(line, ext)
+              if not found:
+                  return None
+              name, value = found
+              words = {w.lower() for w in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", name)}
+              if words & LIMIT and NUMBER.fullmatch(value):
+                  return "limit"
+              if words & SWITCH and value in ("true", "false"):
+                  return "switch"
+              return None
+          TEST = re.compile(r"(^|/)(test|tests|__tests__|__mocks__|fixtures?|src/test|src/it|e2e)/|\.(test|spec)\.\w+$")
+
+          changed = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "changed-code.json")))["files"]
+          bad = 0
+          for path, numbers in sorted(changed.items()):
+              if not path.endswith(tuple(os.environ["EXT"].split(","))) or TEST.search(path):
+                  continue
+              lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+              for n in numbers:
+                  line = lines[n - 1] if n <= len(lines) else ""
+                  if "config-ok" in line or re.match(r"\s*(//|\*|/\*)", line):
+                      continue
+                  kind = next((k for k, rule in RULES.items() if rule.search(line)), None) or setting(line, os.path.splitext(path)[1])
+                  if kind:
+                      bad += 1
+                      print(f"::error file={path},line={n},title=Hardcoded {kind}::Hardcoded {kind}: take it from configuration (or mark the line 'config-ok: <reason>')")
+          print(f"{bad} hardcoded value(s) in new or changed code")
+          raise SystemExit(1 if bad else 0)
+          EOF
+  configPolicy:
+    name: Configuration policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - id: s0_0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: s0_1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - id: setup
+        run: ./gradlew --no-daemon testClasses
+      # Check configuration for unbounded pools, queues and caches
+      # Check TLS and protocol configuration for inbound and outbound traffic
+      # Check route and security configuration for default deny
+      # Check production configuration for debug, defaults, listing and verbose errors
+      - id: s1_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Changed code · RS-2, CF-1, AU-1, RE-2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          path: .quality-base
+          persist-credentials: false
+      - id: s1_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s1_0.conclusion == 'success' }}
+        name: Changed code · RS-2, CF-1, AU-1, RE-2 · List the changed files and lines
+        run: |
+          rm -rf "$RUNNER_TEMP/quality-base"
+          mv .quality-base "$RUNNER_TEMP/quality-base"
+          python3 -I - <<'EOF'
+          import difflib, json, os, subprocess
+
+          tmp = os.environ["RUNNER_TEMP"]
+          old_root = os.path.join(tmp, "quality-base")
+          event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
+          base = (event.get("pull_request") or {}).get("base", {}).get("sha") or (event.get("merge_group") or {}).get("base_sha")
+
+          def tracked(root):
+              out = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, check=True).stdout
+              return {p for p in out.decode("utf-8", "surrogateescape").split("\0") if p and os.path.isfile(os.path.join(root, p))}
+
+          def lines(path):
+              with open(path, "rb") as f:
+                  return f.read().decode("utf-8", "replace").splitlines()
+
+          files, added, deleted = {}, [], []
+          if base:
+              new, old = tracked("."), tracked(old_root)
+              for p in sorted(new):
+                  b = lines(p)
+                  if p not in old:
+                      added.append(p)
+                      files[p] = list(range(1, len(b) + 1))
+                      continue
+                  a = lines(os.path.join(old_root, p))
+                  if a == b:
+                      continue
+                  changed = []
+                  for tag, _, _, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+                      if tag in ("replace", "insert"):
+                          changed.extend(range(j1 + 1, j2 + 1))
+                  files[p] = changed
+              deleted = sorted(old - new)
+              print(f"{len(files)} changed file(s), {len(added)} of them added, {len(deleted)} deleted, against {base}")
+          else:
+              print("::notice::No base commit for this event: there is no new or changed code to compare.")
+          json.dump({"base": base, "files": files, "added": added, "deleted": deleted},
+                    open(os.path.join(tmp, "changed-code.json"), "w"))
+          EOF
+      # Check configuration for unbounded pools, queues and caches
+      - id: s2_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Bounded pools, queues and caches (Semgrep) · RS-2
+        run: |
+          cat > "$RUNNER_TEMP/gate_policy.py" <<'EOF'
+          """Findings in new or changed code fail the gate. A whole-codebase or configuration shortfall is a warning on
+          pull_request and merge_group events and an error on push and schedule (and any other event)."""
+          import os
+
+          BLOCKING = os.environ.get("GITHUB_EVENT_NAME") not in ("pull_request", "merge_group")
+
+
+          def shortfall(message, where=""):
+              """Reports a shortfall at the event's level; returns True when it blocks."""
+              print(f"::{'error' if BLOCKING else 'warning'}{' ' + where if where else ''}::{message}")
+              return BLOCKING
+          EOF
+      - id: s2_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s2_0.conclusion == 'success' }}
+        name: Bounded pools, queues and caches (Semgrep) · RS-2 · Write the bounded-resource rules
+        run: |
+          mkdir -p "$RUNNER_TEMP/durability-rules"
+          cat > "$RUNNER_TEMP/durability-rules/rs-2-jvm.yaml" <<'EOF'
+          rules:
+            - id: unbounded-executor
+              languages: [java, kotlin, scala]
+              severity: ERROR
+              message: "This executor has an unbounded thread count or an unbounded work queue: use a ThreadPoolExecutor with a bounded queue (ArrayBlockingQueue or LinkedBlockingQueue(capacity))"
+              pattern-either:
+                - pattern: 'Executors.newCachedThreadPool(...)'
+                - pattern: 'Executors.newFixedThreadPool(...)'
+                - pattern: 'Executors.newSingleThreadExecutor(...)'
+                - pattern: 'Executors.newWorkStealingPool(...)'
+            - id: unbounded-queue
+              languages: [java]
+              severity: ERROR
+              message: "Unbounded blocking queue: give it a capacity"
+              pattern-either:
+                - pattern: 'new LinkedBlockingQueue<$T>()'
+                - pattern: 'new LinkedBlockingQueue<>()'
+                - pattern: 'new LinkedBlockingQueue()'
+                - pattern: 'new LinkedBlockingDeque<$T>()'
+                - pattern: 'new LinkedBlockingDeque<>()'
+                - pattern: 'new LinkedBlockingDeque()'
+                - pattern: 'new LinkedTransferQueue<$T>(...)'
+                - pattern: 'new LinkedTransferQueue<>(...)'
+                - pattern: 'new PriorityBlockingQueue<$T>(...)'
+                - pattern: 'new PriorityBlockingQueue<>(...)'
+            - id: unbounded-queue-kt
+              languages: [kotlin, scala]
+              severity: ERROR
+              message: "Unbounded blocking queue or channel: give it a capacity"
+              pattern-either:
+                - pattern: 'LinkedBlockingQueue<$T>()'
+                - pattern: 'LinkedBlockingQueue()'
+                - pattern: 'LinkedBlockingDeque<$T>()'
+                - pattern: 'LinkedBlockingDeque()'
+                - pattern: 'new LinkedBlockingQueue[$T]()'
+                - pattern: 'new LinkedBlockingQueue[$T]'
+                - pattern: 'Channel<$T>(Channel.UNLIMITED)'
+                - pattern: 'Channel(Channel.UNLIMITED)'
+                - pattern: 'Channel<$T>(UNLIMITED)'
+                - pattern: 'Channel(UNLIMITED)'
+            - id: unbounded-cache
+              languages: [java, kotlin, scala]
+              severity: ERROR
+              message: "Cache without a maximum size: set maximumSize(...) or maximumWeight(...)"
+              patterns:
+                - pattern: '$A.build(...)'
+                - metavariable-regex: { metavariable: $A, regex: '(?s)^(Caffeine|CacheBuilder)\s*\.\s*newBuilder(?!.*maximum(Size|Weight)).*$' }
+            - id: thread-pool-task-executor-unbounded
+              languages: [java]
+              severity: ERROR
+              message: "ThreadPoolTaskExecutor has an unbounded queue (Integer.MAX_VALUE) unless setQueueCapacity is called"
+              patterns:
+                - pattern: 'new ThreadPoolTaskExecutor()'
+                - pattern-not-inside: |
+                    $RET $M(...) { ... $E.setQueueCapacity(...); ... }
+          EOF
+      - id: s2_2
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s2_1.conclusion == 'success' }}
+        name: Bounded pools, queues and caches (Semgrep) · RS-2 · Run the rules and block on findings in new code
+        env:
+          RULES: rs-2-jvm
+        run: |
+          out="$RUNNER_TEMP/durability/$RULES"
+          rm -rf "$out" && mkdir -p "$out"
+          status=0
+          pipx run --spec semgrep==1.186.0 semgrep scan --metrics=off --disable-version-check --quiet \
+            --config "$RUNNER_TEMP/durability-rules/$RULES.yaml" \
+            --exclude test --exclude tests --exclude __tests__ --exclude __mocks__ --exclude e2e --exclude src/it --exclude fixtures \
+            --exclude testFixtures --exclude '*.test.*' --exclude '*.spec.*' --exclude '*Test.java' --exclude '*Tests.java' --exclude '*Test.kt' \
+            --exclude '*Spec.scala' --exclude '*Test.scala' --exclude '*.d.ts' --exclude node_modules \
+            --json-output="$out/semgrep.json" . || status=$?
+          if [ "$status" -ne 0 ]; then echo "::error::Semgrep failed (exit $status)"; exit "$status"; fi
+          if [ -n "${PMD_RULES:-}" ]; then
+            git ls-files -z -- '*.java' | python3 -I -c 'import re, sys; [print(p) for p in sys.stdin.read().split("\0") if p and not re.search(r"(^|/)(src/test|src/it|test|tests|testFixtures)/", p)]' > "$out/pmd-files.txt"
+            if [ -s "$out/pmd-files.txt" ]; then
+              "$RUNNER_TEMP/pmd-bin-7.29.0/bin/pmd" check --no-progress --no-cache --no-fail-on-violation --file-list "$out/pmd-files.txt" -R "$PMD_RULES" -f json -r "$out/pmd.json"
+            fi
+          fi
+          python3 -I - <<'EOF'
+          import json, os, sys
+
+          tmp = os.environ["RUNNER_TEMP"]
+          sys.path.insert(0, tmp)
+          from gate_policy import shortfall
+
+          out = os.path.join(tmp, "durability", os.environ["RULES"])
+          changed = json.load(open(os.path.join(tmp, "changed-code.json")))
+          touched = {p: set(v) for p, v in changed["files"].items()}
+
+
+          def data(s):
+              return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+          def rel(p):
+              return os.path.normpath(os.path.relpath(p) if os.path.isabs(p) else p)
+
+
+          findings = []  # (path, first line, last line, rule, message)
+          report = json.load(open(os.path.join(out, "semgrep.json")))
+          for e in report.get("errors", []):
+              print(f"Semgrep could not analyse part of the code: {e.get('message', '')[:300]}")
+          for r in report["results"]:
+              findings.append((rel(r["path"]), r["start"]["line"], r["end"]["line"], r["check_id"].rsplit(".", 1)[-1], r["extra"]["message"]))
+          pmd = os.path.join(out, "pmd.json")
+          if os.path.exists(pmd):
+              for f in json.load(open(pmd)).get("files", []):
+                  for v in f["violations"]:
+                      findings.append((rel(f["filename"]), v["beginline"], v["endline"], f"PMD {v['rule']}", v["description"]))
+
+          # A finding is in new or changed code when the change touches a line of the construct it reports.
+          new = [f for f in findings if touched.get(f[0], set()) & set(range(f[1], f[2] + 1))]
+          old = [f for f in findings if f not in new]
+          for path, start, end, rule, message in new:
+              print(f"::error file={path},line={start},endLine={end},title={rule}::{data(message)}")
+          blocking = False
+          if old:
+              print(f"Findings in code this change did not touch ({len(old)}):")
+              for path, start, _, rule, message in old[:50]:
+                  print(f"  {path}:{start} [{rule}] {message}")
+              if len(old) > 50:
+                  print(f"  ... and {len(old) - 50} more")
+              blocking = shortfall(f"{len(old)} finding(s) of these rules in existing code (see the log)")
+          print(f"{len(findings)} finding(s), {len(new)} in new or changed code")
+          print("A reviewed exception can be marked with a 'nosemgrep: <rule id>' comment on its line.")
+          raise SystemExit(1 if new or blocking else 0)
+          EOF
+      # Check TLS and protocol configuration for inbound and outbound traffic
+      # Check production configuration for debug, defaults, listing and verbose errors
+      - id: s3_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Checkov · CF-1, RE-2
+        run: pipx run --spec checkov==3.4.9 checkov --directory . --framework dockerfile kubernetes helm terraform cloudformation secrets --quiet --compact
+      # Check TLS and protocol configuration for inbound and outbound traffic
+      # Check route and security configuration for default deny
+      # Check production configuration for debug, defaults, listing and verbose errors
+      - id: s4_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Semgrep · CF-1, AU-1, RE-2
+        run: |
+          cfg=(--config p/default --config p/java --config p/kotlin --config p/scala --config p/insecure-transport --config p/jwt)
+          if [ -d .semgrep ]; then cfg+=(--config .semgrep); fi
+          pipx run --spec semgrep==1.186.0 semgrep scan --metrics=off "${cfg[@]}" --json-output=semgrep.json
+      - id: s4_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s4_0.conclusion == 'success' }}
+        name: Semgrep · CF-1, AU-1, RE-2 · Load the gate policy
+        run: |
+          cat > "$RUNNER_TEMP/gate_policy.py" <<'EOF'
+          """Findings in new or changed code fail the gate. A whole-codebase or configuration shortfall is a warning on
+          pull_request and merge_group events and an error on push and schedule (and any other event)."""
+          import os
+
+          BLOCKING = os.environ.get("GITHUB_EVENT_NAME") not in ("pull_request", "merge_group")
+
+
+          def shortfall(message, where=""):
+              """Reports a shortfall at the event's level; returns True when it blocks."""
+              print(f"::{'error' if BLOCKING else 'warning'}{' ' + where if where else ''}::{message}")
+              return BLOCKING
+          EOF
+      - id: s4_2
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s4_1.conclusion == 'success' }}
+        name: Semgrep · CF-1, AU-1, RE-2 · Block on high or critical findings in the change
+        run: |
+          python3 -I - <<'EOF'
+          import json, os, sys
+
+          tmp = os.environ["RUNNER_TEMP"]
+          sys.path.insert(0, tmp)
+          from gate_policy import shortfall
+
+          def data(s):
+              return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          def prop(s):
+              return data(str(s)).replace(":", "%3A").replace(",", "%2C")
+
+          changed = json.load(open(os.path.join(tmp, "changed-code.json")))
+          added = set(changed["added"])
+          lines = {p: set(n) for p, n in changed["files"].items()}
+
+          def in_change(r):
+              path = os.path.normpath(r["path"])
+              if path in added:
+                  return True
+              start = r["start"]["line"]
+              end = (r.get("end") or {}).get("line", start)
+              return any(n in lines.get(path, ()) for n in range(start, end + 1))
+
+          results = json.load(open("semgrep.json"))["results"]
+          blocking = [r for r in results if r["extra"].get("severity") in ("ERROR", "HIGH", "CRITICAL")]
+          new = [r for r in blocking if in_change(r)]
+          old = [r for r in blocking if not in_change(r)]
+          blocked = bool(new)
+          for r in new:
+              print(f'::error file={prop(r["path"])},line={r["start"]["line"]},title={prop(r["check_id"])}::{data(r["extra"]["message"])}')
+          # Findings this change did not introduce are a whole-codebase shortfall.
+          for r in old:
+              blocked = shortfall(data(r["extra"]["message"]), f'file={prop(r["path"])},line={r["start"]["line"]},title={prop(r["check_id"])}') or blocked
+          print(f"{len(results)} finding(s), {len(blocking)} of high or critical severity, {len(new)} of them in this change")
+          raise SystemExit(1 if blocked else 0)
+          EOF
+  codeQuality:
+    name: Lint, types and code metrics
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - id: s0_0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: s0_1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - id: setup
+        run: ./gradlew --no-daemon testClasses
+      # Check file sizes and module coupling against the maximums
+      # Measure code duplication and fail above the level's limit
+      # Detect competing implementations of each cross-cutting concern
+      # Diff the public API and require a major version bump and a changelog entry for breaking changes
+      # Measure documentation coverage of public symbols
+      # Run the linter and the formatter check and block on errors
+      # Measure cyclomatic complexity of new and changed functions against the level's limit
+      # Measure the technical debt ratio and file complexity
+      # Detect unused dependencies and new dead code
+      - id: s1_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Changed code · MO-3, RU-1, RU-2, RU-3, RU-4, AN-1, AN-2, AN-6, DC-3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          path: .quality-base
+          persist-credentials: false
+      - id: s1_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s1_0.conclusion == 'success' }}
+        name: Changed code · MO-3, RU-1, RU-2, RU-3, RU-4, AN-1, AN-2, AN-6, DC-3 · List the changed files and lines
+        run: |
+          rm -rf "$RUNNER_TEMP/quality-base"
+          mv .quality-base "$RUNNER_TEMP/quality-base"
+          python3 -I - <<'EOF'
+          import difflib, json, os, subprocess
+
+          tmp = os.environ["RUNNER_TEMP"]
+          old_root = os.path.join(tmp, "quality-base")
+          event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
+          base = (event.get("pull_request") or {}).get("base", {}).get("sha") or (event.get("merge_group") or {}).get("base_sha")
+
+          def tracked(root):
+              out = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, check=True).stdout
+              return {p for p in out.decode("utf-8", "surrogateescape").split("\0") if p and os.path.isfile(os.path.join(root, p))}
+
+          def lines(path):
+              with open(path, "rb") as f:
+                  return f.read().decode("utf-8", "replace").splitlines()
+
+          files, added, deleted = {}, [], []
+          if base:
+              new, old = tracked("."), tracked(old_root)
+              for p in sorted(new):
+                  b = lines(p)
+                  if p not in old:
+                      added.append(p)
+                      files[p] = list(range(1, len(b) + 1))
+                      continue
+                  a = lines(os.path.join(old_root, p))
+                  if a == b:
+                      continue
+                  changed = []
+                  for tag, _, _, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+                      if tag in ("replace", "insert"):
+                          changed.extend(range(j1 + 1, j2 + 1))
+                  files[p] = changed
+              deleted = sorted(old - new)
+              print(f"{len(files)} changed file(s), {len(added)} of them added, {len(deleted)} deleted, against {base}")
+          else:
+              print("::notice::No base commit for this event: there is no new or changed code to compare.")
+          json.dump({"base": base, "files": files, "added": added, "deleted": deleted},
+                    open(os.path.join(tmp, "changed-code.json"), "w"))
+          EOF
+      # Check file sizes and module coupling against the maximums
+      - id: s2_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: File size and package coupling · MO-3
+        run: |
+          rm -rf "$RUNNER_TEMP/module-graph" && mkdir -p "$RUNNER_TEMP/module-graph"
+          python3 -I - <<'EOF'
+          import json, os, re
+
+          tmp = os.environ["RUNNER_TEMP"]
+          SKIP = {".git", "node_modules", "target", "build", "out", ".gradle", ".idea", ".bsp", ".metals", ".bloop"}
+          PACKAGE = re.compile(r"^\s*package\s+(?!object\b)([\w.]+)", re.M)
+          IMPORT = re.compile(r"^\s*import\s+(?:static\s+)?([\w.]+)", re.M)
+
+          def graph(root):
+              files = {}
+              for d, dirs, names in os.walk(root):
+                  dirs[:] = [x for x in dirs if x not in SKIP]
+                  if os.path.basename(d) == "src":  # source sets: main code only
+                      dirs[:] = [x for x in dirs if x == "main" or not (x == "it" or "test" in x.lower())]
+                  for name in names:
+                      if name.endswith((".java", ".kt", ".scala")):
+                          text = open(os.path.join(d, name), encoding="utf-8", errors="replace").read()
+                          pkg = ".".join(PACKAGE.findall(text.split("import ", 1)[0] if "import " in text else text))
+                          files[os.path.join(d, name)] = (pkg, IMPORT.findall(text))
+              own = {pkg for pkg, _ in files.values() if pkg}
+              edges = {}
+              for pkg, imports in files.values():
+                  if not pkg:
+                      continue
+                  deps = edges.setdefault(pkg, set())
+                  for imp in imports:
+                      parts = imp.split(".")
+                      target = next((p for p in (".".join(parts[:i]) for i in range(len(parts), 0, -1)) if p in own), None)
+                      if target and target != pkg:
+                          deps.add(target)
+              return {k: sorted(v) for k, v in sorted(edges.items())}
+
+          json.dump(graph("."), open(os.path.join(tmp, "module-graph", "head.json"), "w"))
+          if json.load(open(os.path.join(tmp, "changed-code.json")))["base"]:
+              json.dump(graph(os.path.join(tmp, "quality-base")), open(os.path.join(tmp, "module-graph", "base.json"), "w"))
+          EOF
+      - id: s2_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s2_0.conclusion == 'success' }}
+        name: File size and package coupling · MO-3 · Block on files and modules the change takes over the maximums
+        env:
+          MAX_FILE_LINES: ${{ vars.MAX_FILE_LINES }}
+          MAX_MODULE_DEPENDENCIES: ${{ vars.MAX_MODULE_DEPENDENCIES }}
+          MODULE: package
+          SOURCES: .java,.kt,.scala
+        run: |
+          python3 -I - <<'EOF'
+          import json, os
+
+          tmp = os.environ["RUNNER_TEMP"]
+          limits = {}
+          for var, default in (("MAX_FILE_LINES", 1000), ("MAX_MODULE_DEPENDENCIES", 10)):
+              value = os.environ.get(var) or str(default)
+              if not value.isdigit():
+                  print(f"::error::{var} must be a whole number, not {value!r}.")
+                  raise SystemExit(1)
+              limits[var] = int(value)
+          changed = json.load(open(os.path.join(tmp, "changed-code.json")))
+          base_root = os.path.join(tmp, "quality-base") if changed["base"] else None
+          bad = 0
+
+          def count(path):
+              with open(path, "rb") as f:
+                  return f.read().count(b"\n")
+
+          # File size: added or changed source files above the maximum that the change created or made longer.
+          for path in sorted(changed["files"]):
+              if not path.endswith(tuple(os.environ["SOURCES"].split(","))):
+                  continue
+              n = count(path)
+              if n <= limits["MAX_FILE_LINES"]:
+                  continue
+              old = os.path.join(base_root, path) if base_root else None
+              before = count(old) if old and os.path.exists(old) else 0
+              if n > before:
+                  bad += 1
+                  print(f"::error file={path}::{n} lines, over the maximum of {limits['MAX_FILE_LINES']} (was {before})")
+              else:
+                  print(f"::warning file={path}::{n} lines, over the maximum of {limits['MAX_FILE_LINES']}; the change did not make it longer")
+
+          # Coupling: modules depending on more other modules than the maximum, where the change added dependencies.
+          def fan_out(name):
+              path = os.path.join(tmp, "module-graph", name)
+              if not os.path.exists(path):
+                  return None
+              out = {}
+              for src, deps in json.load(open(path)).items():
+                  mod = os.path.dirname(src) or "." if os.environ["MODULE"] == "directory" else src
+                  targets = {os.path.dirname(d) or "." if os.environ["MODULE"] == "directory" else d for d in deps}
+                  out.setdefault(mod, set()).update(targets - {mod})
+              return out
+
+          head, base = fan_out("head.json"), fan_out("base.json")
+          for mod, deps in sorted(head.items()):
+              if len(deps) <= limits["MAX_MODULE_DEPENDENCIES"]:
+                  continue
+              before = len(base.get(mod, ())) if base is not None else 0
+              if base is None or len(deps) > before:
+                  bad += 1
+                  print(f"::error::Module {mod} depends on {len(deps)} other modules, over the maximum of {limits['MAX_MODULE_DEPENDENCIES']} (was {before})")
+              else:
+                  print(f"::warning::Module {mod} depends on {len(deps)} other modules, over the maximum of {limits['MAX_MODULE_DEPENDENCIES']}; the change added none")
+          print(f"{bad} file(s) or module(s) over the maximums because of this change")
+          raise SystemExit(1 if bad else 0)
+          EOF
+      # Measure code duplication and fail above the level's limit
+      - id: s3_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Code duplication (jscpd) · RU-1
+        run: |
+          cat > "$RUNNER_TEMP/gate_policy.py" <<'EOF'
+          """Findings in new or changed code fail the gate. A whole-codebase or configuration shortfall is a warning on
+          pull_request and merge_group events and an error on push and schedule (and any other event)."""
+          import os
+
+          BLOCKING = os.environ.get("GITHUB_EVENT_NAME") not in ("pull_request", "merge_group")
+
+
+          def shortfall(message, where=""):
+              """Reports a shortfall at the event's level; returns True when it blocks."""
+              print(f"::{'error' if BLOCKING else 'warning'}{' ' + where if where else ''}::{message}")
+              return BLOCKING
+          EOF
+      - id: s3_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s3_0.conclusion == 'success' }}
+        name: Code duplication (jscpd) · RU-1 · Measure duplication and block above the level's limit
+        env:
+          FORMATS: java,kotlin,scala
+          LEVEL: "3"
+        run: |
+          npm install --prefix "$RUNNER_TEMP/jscpd" --no-save --no-package-lock --no-audit --no-fund jscpd@5.4.3
+          ignore='**/node_modules/**,**/dist/**,**/build/**,**/target/**,**/coverage/**,**/test/**,**/tests/**,**/__tests__/**,**/*.test.*,**/*.spec.*,**/src/it/**'
+          measure() {
+            rm -rf "$2"
+            (cd "$1" && "$RUNNER_TEMP/jscpd/node_modules/.bin/jscpd" --silent --format "$FORMATS" --ignore "$ignore" --reporters json --output "$2" .)
+          }
+          measure . "$RUNNER_TEMP/jscpd/head"
+          if python3 -c 'import json, os, sys; sys.exit(0 if json.load(open(os.environ["RUNNER_TEMP"] + "/changed-code.json"))["base"] else 1)'; then
+            measure "$RUNNER_TEMP/quality-base" "$RUNNER_TEMP/jscpd/base" || echo "::warning::Could not measure the duplication of the base commit."
+          fi
+          python3 -I - <<'EOF'
+          import json, os, sys
+
+          tmp = os.environ["RUNNER_TEMP"]
+          sys.path.insert(0, tmp)
+          from gate_policy import shortfall
+
+          limit = 5.0 if os.environ["LEVEL"] == "1" else 3.0
+
+          def ratio(name):
+              path = os.path.join(tmp, "jscpd", name, "jscpd-report.json")
+              if not os.path.exists(path):
+                  return None
+              total = json.load(open(path))["statistics"]["total"]
+              return float(total.get("percentage") or 0), total.get("duplicatedLines", 0), total.get("lines", 0)
+
+          head, base = ratio("head"), ratio("base")
+          print(f"Duplication {head[0]:.2f}% ({head[1]} of {head[2]} lines); limit {limit:g}%" + (f"; base commit {base[0]:.2f}%" if base else ""))
+          if head[0] <= limit:
+              raise SystemExit(0)
+          if base is not None and head[0] > base[0]:
+              print(f"::error::This change raises duplication to {head[0]:.2f}% (base commit {base[0]:.2f}%), over the limit of {limit:g}%.")
+              raise SystemExit(1)
+          raise SystemExit(1 if shortfall(f"Duplication is {head[0]:.2f}%, over the limit of {limit:g}%" + (f"; this change did not raise it (base commit {base[0]:.2f}%)." if base else ".")) else 0)
+          EOF
+      # Detect competing implementations of each cross-cutting concern
+      - id: s4_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Competing implementations · RU-2
+        env:
+          STACK: jvm
+        run: |
+          python3 -I - <<'EOF'
+          import fnmatch, json, os, re, subprocess
+          from xml.parsers import expat
+
+          tmp = os.environ["RUNNER_TEMP"]
+          CATALOG = {
+              "node": {
+                  "logging": {"winston": ["winston"], "pino": ["pino"], "bunyan": ["bunyan"], "log4js": ["log4js"], "loglevel": ["loglevel"], "signale": ["signale"], "consola": ["consola"], "tslog": ["tslog"]},
+                  "HTTP client": {"axios": ["axios"], "got": ["got"], "node-fetch": ["node-fetch", "cross-fetch", "isomorphic-fetch"], "superagent": ["superagent"], "request": ["request", "request-promise*"], "ky": ["ky"], "needle": ["needle"], "ofetch": ["ofetch"], "undici": ["undici"]},
+                  "configuration": {"dotenv": ["dotenv"], "config": ["config"], "convict": ["convict"], "nconf": ["nconf"], "@nestjs/config": ["@nestjs/config"], "env-var": ["env-var"], "envalid": ["envalid"]},
+                  "data access": {"TypeORM": ["typeorm"], "Prisma": ["@prisma/client", "prisma"], "Sequelize": ["sequelize"], "Knex": ["knex", "objection"], "Mongoose": ["mongoose"], "Drizzle": ["drizzle-orm"], "MikroORM": ["@mikro-orm/core"], "Kysely": ["kysely"]},
+              },
+              "jvm": {
+                  "logging": {"Logback": ["ch.qos.logback:logback-classic"], "Log4j 2": ["org.apache.logging.log4j:log4j-core"], "Log4j 1 / reload4j": ["log4j:log4j", "ch.qos.reload4j:reload4j", "org.slf4j:slf4j-reload4j"], "slf4j-simple": ["org.slf4j:slf4j-simple"], "tinylog": ["org.tinylog:tinylog-impl"]},
+                  "HTTP client": {"OkHttp": ["com.squareup.okhttp3:okhttp", "com.squareup.retrofit2:*"], "Apache HttpClient 4": ["org.apache.httpcomponents:httpclient"], "Apache HttpClient 5": ["org.apache.httpcomponents.client5:httpclient5"], "AsyncHttpClient": ["org.asynchttpclient:async-http-client"], "OpenFeign": ["io.github.openfeign:feign-core", "org.springframework.cloud:spring-cloud-starter-openfeign"], "Jersey client": ["org.glassfish.jersey.core:jersey-client"], "RESTEasy client": ["org.jboss.resteasy:resteasy-client"], "sttp": ["com.softwaremill.sttp.client3:core", "com.softwaremill.sttp.client4:core"], "Ktor client": ["io.ktor:ktor-client-core"]},
+                  "configuration": {"Typesafe Config": ["com.typesafe:config"], "PureConfig": ["com.github.pureconfig:pureconfig"], "MicroProfile Config": ["org.eclipse.microprofile.config:microprofile-config-api"], "OWNER": ["org.aeonbits.owner:owner"], "dotenv-java": ["io.github.cdimascio:dotenv-java", "io.github.cdimascio:dotenv-kotlin"], "Hoplite": ["com.sksamuel.hoplite:hoplite-core"]},
+                  "data access": {"JPA / Hibernate": ["org.hibernate:hibernate-core", "org.hibernate.orm:hibernate-core", "org.springframework.boot:spring-boot-starter-data-jpa", "jakarta.persistence:jakarta.persistence-api"], "MyBatis": ["org.mybatis:mybatis", "org.mybatis.spring.boot:mybatis-spring-boot-starter"], "jOOQ": ["org.jooq:jooq", "org.springframework.boot:spring-boot-starter-jooq"], "Jdbi": ["org.jdbi:jdbi3-core"], "Exposed": ["org.jetbrains.exposed:exposed-core"], "Slick": ["com.typesafe.slick:slick"], "Doobie": ["org.tpolecat:doobie-core"], "Quill": ["io.getquill:quill-*"], "Ebean": ["io.ebean:ebean"]},
+              },
+          }[os.environ["STACK"]]
+
+          def tracked(root):
+              out = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, check=True).stdout.decode()
+              return [p for p in out.split("\0") if p and "node_modules/" not in p and os.path.isfile(os.path.join(root, p))]
+
+          def declared(root):
+              names = set()
+              for p in tracked(root):
+                  path, base = os.path.join(root, p), os.path.basename(p)
+                  try:
+                      text = open(path, encoding="utf-8", errors="replace").read()
+                      if base == "package.json":
+                          names |= set((json.loads(text).get("dependencies") or {}))
+                      elif base == "pom.xml":
+                          for dep in ET.fromstring(text).iter():
+                              if dep.tag.endswith("}dependency") or dep.tag == "dependency":
+                                  kids = {c.tag.split("}")[-1]: (c.text or "").strip() for c in dep}
+                                  names.add(f'{kids.get("groupId")}:{kids.get("artifactId")}')
+                      elif base.endswith((".gradle", ".gradle.kts", ".toml")):
+                          names |= {f"{g}:{a}" for g, a in re.findall(r'["\']([\w.-]+):([\w.-]+)(?::[^"\']*)?["\']', text)}
+                          names |= {f"{g}:{a}" for g, a in re.findall(r'group\s*[=:]\s*["\']([\w.-]+)["\']\s*,\s*name\s*[=:]\s*["\']([\w.-]+)["\']', text)}
+                      elif base.endswith(".sbt") or (p.startswith("project/") and base.endswith(".scala")):
+                          names |= {f"{g}:{a}" for g, a in re.findall(r'"([\w.-]+)"\s*%{1,3}\s*"([\w.-]+)"', text)}
+                  except (ValueError, ET.ParseError) as e:
+                      print(f"::warning file={p}::Could not read the dependencies: {e}")
+              return {re.sub(r"_(2\.1[0-3]|3)$", "", n) for n in names}
+
+          def implementations(names):
+              found = {}
+              for concern, impls in CATALOG.items():
+                  hits = sorted(i for i, patterns in impls.items() if any(fnmatch.fnmatchcase(n, pat) for n in names for pat in patterns))
+                  found[concern] = hits
+              return found
+
+          head = implementations(declared("."))
+          changed = json.load(open(os.path.join(tmp, "changed-code.json")))
+          base = implementations(declared(os.path.join(tmp, "quality-base"))) if changed["base"] else None
+          bad = 0
+          for concern, impls in head.items():
+              print(f"{concern}: {', '.join(impls) or '-'}")
+              if len(impls) < 2:
+                  continue
+              before = base.get(concern, []) if base is not None else []
+              added = [i for i in impls if i not in before]
+              if base is None or added:
+                  bad += 1
+                  print(f"::error::{len(impls)} implementations of {concern}: {', '.join(impls)}" + (f" (added: {', '.join(added)})" if base is not None else ""))
+              else:
+                  print(f"::warning::{len(impls)} implementations of {concern}: {', '.join(impls)}; this change added none of them")
+          raise SystemExit(1 if bad else 0)
+          EOF
+      # Diff the public API dump (api/ktson.api, checked against the code by checkKotlinAbi in every build) and require a
+      # commit marked breaking (Conventional Commits) and a changelog entry when the change removes or alters a line of it.
+      # The version is not checked: it is bumped at release time from the breaking commits (.claude/skills/release).
+      - id: s5_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Public API compatibility (Kotlin ABI dump) · RU-3
+        env:
+          DUMP: api/ktson.api
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: |
+          # The commit messages of the change are needed, and the checkout holds a single commit.
+          git fetch -q --no-tags --unshallow origin || echo "::warning::Could not fetch the history."
+          python3 -I - <<'EOF'
+          import json, os, re, subprocess
+
+          tmp = os.environ["RUNNER_TEMP"]
+          changed = json.load(open(os.path.join(tmp, "changed-code.json")))
+          base, head, dump = changed["base"], os.environ["HEAD_SHA"], os.environ["DUMP"]
+          if not base:
+              print("::notice::No base commit: nothing to compare the public API with.")
+              raise SystemExit(0)
+          old_dump = os.path.join(tmp, "quality-base", dump)
+          if not os.path.exists(old_dump):
+              print(f"::notice::The base commit has no {dump}: nothing to compare the public API with.")
+              raise SystemExit(0)
+          if not os.path.exists(dump):
+              print(f"::error::{dump} was removed; restore it with ./gradlew updateKotlinAbi.")
+              raise SystemExit(1)
+
+          def members(path):
+              """Each declaration of the dump, qualified by the class it belongs to."""
+              out, owner = [], ""
+              for line in open(path, encoding="utf-8").read().splitlines():
+                  if not line.strip() or line.strip() == "}":
+                      continue
+                  if line.startswith("\t"):
+                      out.append((owner, line.strip()))
+                  else:
+                      owner = line.rstrip(" {")
+                      out.append((owner, ""))
+              return out
+
+          new = set(members(dump))
+          removed = [m for m in members(old_dump) if m not in new]
+          if not removed:
+              print(f"{dump}: no declaration removed or changed.")
+              raise SystemExit(0)
+          print(f"::group::{len(removed)} declaration(s) removed or changed in {dump}", flush=True)
+          for owner, member in removed:
+              print(f"{owner}  {member}" if member else owner)
+          print("::endgroup::", flush=True)
+
+          log = subprocess.run(["git", "log", "--format=%B%x00", f"{base}..{head}"], capture_output=True, text=True)
+          if log.returncode:
+              print(f"::error::Could not read the commits {base}..{head}: {log.stderr.strip()}")
+              raise SystemExit(1)
+          marked = [m.strip().splitlines()[0] for m in log.stdout.split("\0") if m.strip()
+                    and (re.match(r"[a-z]+(\([^)]*\))?!:", m.strip()) or re.search(r"(?m)^BREAKING[ -]CHANGE:", m))]
+          failed = []
+          if not marked:
+              failed.append("The public API lost or changed declarations, but no commit is marked breaking: "
+                            "use type! (feat!: ...) or a BREAKING CHANGE: footer, or keep the old declarations.")
+          if "CHANGELOG.md" not in changed["files"]:
+              failed.append("The public API lost or changed declarations without a CHANGELOG.md entry.")
+          for f in failed:
+              print(f"::error file={dump}::{f}")
+          if marked:
+              print(f"Marked breaking: {'; '.join(marked)}")
+          raise SystemExit(1 if failed else 0)
+          EOF
+      # Measure documentation coverage of public symbols
+      - id: s6_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Documentation coverage · RU-4
+        env:
+          STACK: jvm
+        run: |
+          python3 -I - <<'EOF'
+          import json, os, re, subprocess
+
+          tmp = os.environ["RUNNER_TEMP"]
+          JS = re.compile(r"^\s*export\s+(?:default\s+)?(?:declare\s+)?(?:async\s+)?(?:abstract\s+)?(?:function\*?|class|const|let|var|interface|type|enum|namespace)\s+[\w$]+")
+          JAVA = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*public\s+(?:(?:static|final|abstract|sealed|non-sealed|default|synchronized)\s+)*(?:class|interface|enum|record|@interface|[\w<>\[\],.? ]+\s+\w+\s*\()")
+          KOTLIN = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|open|abstract|final|data|sealed|inline|value|suspend|operator|infix|enum|annotation)\s+)*(?:fun|class|interface|object|typealias)\s+[\w`<]")
+          SCALA = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:final|abstract|sealed|case|implicit|lazy)\s+)*(?:def|class|trait|object|type)\s+[\w`]")
+          DECL = {".java": JAVA, ".kt": KOTLIN, ".scala": SCALA} if os.environ["STACK"] == "jvm" else {e: JS for e in (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")}
+          EXT = tuple(DECL)
+          SKIP = re.compile(r"\b(private|protected|internal|override)\b")
+          TEST = re.compile(r"(^|/)(test|tests|__tests__|src/test|src/it)/|\.(test|spec)\.\w+$")
+
+          def tracked():
+              out = subprocess.run(["git", "ls-files", "-z"], capture_output=True, check=True).stdout.decode()
+              return [p for p in out.split("\0") if p.endswith(EXT) and not TEST.search(p) and "node_modules/" not in p and os.path.isfile(p)]
+
+          def documented(lines, i):
+              j = i - 1
+              while j >= 0 and (not lines[j].strip() or lines[j].strip().startswith("@")):
+                  j -= 1
+              if j < 0 or not lines[j].rstrip().endswith("*/"):
+                  return False
+              while j >= 0 and "/*" not in lines[j]:
+                  j -= 1
+              return j >= 0 and "/**" in lines[j]
+
+          changed = json.load(open(os.path.join(tmp, "changed-code.json")))["files"]
+          total = documented_count = 0
+          bad = []
+          for path in tracked():
+              lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+              new = set(changed.get(path, []))
+              for i, line in enumerate(lines):
+                  if not DECL[os.path.splitext(path)[1]].match(line) or SKIP.search(line):
+                      continue
+                  total += 1
+                  if documented(lines, i):
+                      documented_count += 1
+                  elif i + 1 in new:
+                      bad.append((path, i + 1, line.strip()))
+          for path, n, line in bad:
+              print(f"::error file={path},line={n}::Public declaration without a documentation comment: {line[:120]}")
+          print(f"Documentation coverage: {documented_count} of {total} public declarations" + (f" ({100 * documented_count / total:.1f}%)" if total else ""))
+          print(f"{len(bad)} new or changed public declaration(s) without documentation")
+          raise SystemExit(1 if bad else 0)
+          EOF
+      # Run the linter and the formatter check and block on errors
+      - id: s7_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Linter and formatter · AN-1
+        run: |
+          cat > "$RUNNER_TEMP/gate_policy.py" <<'EOF'
+          """Findings in new or changed code fail the gate. A whole-codebase or configuration shortfall is a warning on
+          pull_request and merge_group events and an error on push and schedule (and any other event)."""
+          import os
+
+          BLOCKING = os.environ.get("GITHUB_EVENT_NAME") not in ("pull_request", "merge_group")
+
+
+          def shortfall(message, where=""):
+              """Reports a shortfall at the event's level; returns True when it blocks."""
+              print(f"::{'error' if BLOCKING else 'warning'}{' ' + where if where else ''}::{message}")
+              return BLOCKING
+          EOF
+      - id: s7_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s7_0.conclusion == 'success' }}
+        name: Linter and formatter · AN-1 · Run the linter and the formatter check
+        run: |
+          cat > "$RUNNER_TEMP/no-tests.gradle" <<'EOF'
+          allprojects { tasks.withType(Test).configureEach { enabled = false } }
+          EOF
+          python3 -I - <<'EOF'
+          import os, re, subprocess, sys
+
+          sys.path.insert(0, os.environ["RUNNER_TEMP"])
+          from gate_policy import shortfall
+
+          out = subprocess.run(["git", "ls-files", "-z"], capture_output=True, check=True).stdout.decode()
+          text = " ".join(open(p, encoding="utf-8", errors="replace").read() for p in out.split("\0")
+                          if p.endswith((".gradle", ".gradle.kts", ".toml")) and os.path.isfile(p))
+          LINTERS = {"checkstyle": r"\bcheckstyle\b", "pmd": r"\bpmd\b", "spotbugs": r"com\.github\.spotbugs", "detekt": r"detekt",
+                     "ktlint": r"jlleitschuh\.gradle\.ktlint|kotlinter", "error prone": r"net\.ltgt\.errorprone"}
+          FORMATTERS = {"spotless": r"com\.diffplug\.spotless", "ktlint": r"jlleitschuh\.gradle\.ktlint|kotlinter", "ktfmt": r"com\.ncorti\.ktfmt"}
+          linters = [k for k, r in LINTERS.items() if re.search(r, text)]
+          formatters = [k for k, r in FORMATTERS.items() if re.search(r, text)]
+          print(f"Linters: {', '.join(linters) or 'none'}; formatters: {', '.join(formatters) or 'none'}")
+          status = subprocess.run(["./gradlew", "--no-daemon", "--init-script", os.path.join(os.environ["RUNNER_TEMP"], "no-tests.gradle"), "check"]).returncode
+          failed, short = ([] if status == 0 else [f"gradle check failed (exit {status})."]), []
+          if not linters:
+              short.append("No linter is configured: apply Checkstyle, PMD, SpotBugs, Error Prone, detekt or ktlint.")
+          if not formatters:
+              short.append("No formatter check is configured: apply Spotless, ktlint, kotlinter or ktfmt.")
+          blocking = [m for m in short if shortfall(m)]
+          for f in failed:
+              print(f"::error::{f}")
+          raise SystemExit(1 if failed or blocking else 0)
+          EOF
+      # Measure cyclomatic complexity of new and changed functions against the level's limit
+      - id: s8_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Cyclomatic complexity (lizard) · AN-2
+        env:
+          EXT: .java,.kt,.scala
+          LEVEL: "3"
+        run: |
+          python3 -I - <<'EOF' > "$RUNNER_TEMP/complexity-files.txt"
+          import json, os
+
+          changed = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "changed-code.json")))["files"]
+          for path, lines in sorted(changed.items()):
+              if lines and path.endswith(tuple(os.environ["EXT"].split(","))):
+                  print(path)
+          EOF
+          if [ ! -s "$RUNNER_TEMP/complexity-files.txt" ]; then echo "No changed source files."; exit 0; fi
+          pipx run --spec lizard==1.26.1 lizard --csv -i -1 -f "$RUNNER_TEMP/complexity-files.txt" > "$RUNNER_TEMP/complexity.csv"
+          python3 -I - <<'EOF'
+          import csv, json, os
+
+          tmp = os.environ["RUNNER_TEMP"]
+          limit = {"1": 20, "2": 15}.get(os.environ["LEVEL"], 10)
+          changed = json.load(open(os.path.join(tmp, "changed-code.json")))["files"]
+          checked = bad = 0
+          for row in csv.reader(open(os.path.join(tmp, "complexity.csv"))):
+              ccn, path, name, start, end = int(row[1]), row[6], row[7], int(row[9]), int(row[10])
+              if not set(range(start, end + 1)) & set(changed.get(path, [])):
+                  continue
+              checked += 1
+              if ccn > limit:
+                  bad += 1
+                  print(f"::error file={path},line={start}::{name} has cyclomatic complexity {ccn}, over the limit of {limit}")
+          print(f"{checked} new or changed function(s), {bad} over the limit of {limit}")
+          raise SystemExit(1 if bad else 0)
+          EOF
+      # Measure the technical debt ratio and file complexity
+      - id: s9_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Technical debt estimate (lizard) · AN-6
+        run: |
+          cat > "$RUNNER_TEMP/gate_policy.py" <<'EOF'
+          """Findings in new or changed code fail the gate. A whole-codebase or configuration shortfall is a warning on
+          pull_request and merge_group events and an error on push and schedule (and any other event)."""
+          import os
+
+          BLOCKING = os.environ.get("GITHUB_EVENT_NAME") not in ("pull_request", "merge_group")
+
+
+          def shortfall(message, where=""):
+              """Reports a shortfall at the event's level; returns True when it blocks."""
+              print(f"::{'error' if BLOCKING else 'warning'}{' ' + where if where else ''}::{message}")
+              return BLOCKING
+          EOF
+      - id: s9_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s9_0.conclusion == 'success' }}
+        name: Technical debt estimate (lizard) · AN-6 · Measure the technical debt ratio and file complexity
+        env:
+          LANGS: java kotlin scala
+          LEVEL: "3"
+        run: |
+          args=(--csv -i -1 -x '*/node_modules/*' -x '*/test/*' -x '*/tests/*' -x '*/__tests__/*' -x '*/src/it/*' -x '*.test.*' -x '*.spec.*')
+          for l in $LANGS; do args+=(-l "$l"); done
+          (pipx run --spec lizard==1.26.1 lizard "${args[@]}" .) > "$RUNNER_TEMP/debt-head.csv"
+          rm -f "$RUNNER_TEMP/debt-base.csv"
+          if python3 -c 'import json, os, sys; sys.exit(0 if json.load(open(os.environ["RUNNER_TEMP"] + "/changed-code.json"))["base"] else 1)'; then
+            (cd "$RUNNER_TEMP/quality-base" && pipx run --spec lizard==1.26.1 lizard "${args[@]}" .) > "$RUNNER_TEMP/debt-base.csv" || { echo "::warning::Could not measure the base commit."; rm -f "$RUNNER_TEMP/debt-base.csv"; }
+          fi
+          python3 -I - <<'EOF'
+          import csv, os, sys
+
+          tmp = os.environ["RUNNER_TEMP"]
+          sys.path.insert(0, tmp)
+          from gate_policy import shortfall
+
+          limit = {"1": 20, "2": 15}.get(os.environ["LEVEL"], 10)
+
+          def measure(name):
+              path = os.path.join(tmp, name)
+              if not os.path.exists(path):
+                  return None
+              total = debt = 0
+              files = {}
+              for row in csv.reader(open(path)):
+                  nloc, ccn, file = int(row[0]), int(row[1]), row[6]
+                  total += nloc
+                  debt += nloc if ccn > limit else 0
+                  files[file] = files.get(file, 0) + ccn
+              return (100 * debt / total if total else 0.0), files
+
+          head, base = measure("debt-head.csv"), measure("debt-base.csv")
+          print(f"Technical debt ratio {head[0]:.2f}% (code in functions above complexity {limit}); target at most 5%" + (f"; base commit {base[0]:.2f}%" if base else ""))
+          print("Most complex files (sum of cyclomatic complexity):")
+          for file, ccn in sorted(head[1].items(), key=lambda x: -x[1])[:10]:
+              print(f"  {ccn:6d}  {file.removeprefix('./')}")
+          if head[0] <= 5:
+              raise SystemExit(0)
+          if base is not None and head[0] > base[0]:
+              print(f"::error::This change raises the technical debt ratio to {head[0]:.2f}% (base commit {base[0]:.2f}%), over 5%.")
+              raise SystemExit(1)
+          raise SystemExit(1 if shortfall(f"The technical debt ratio is {head[0]:.2f}%, over 5%" + ("; this change did not raise it." if base else ".")) else 0)
+          EOF
+      # Detect unused dependencies and new dead code
+      - id: s10_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Unused code · DC-3
+        run: |
+          cat > "$RUNNER_TEMP/declared-deps.gradle" <<'EOF'
+          allprojects {
+            pluginManager.withPlugin('java') {
+              tasks.register('declaredDependencies') {
+                doLast {
+                  def cfg = project.configurations.getByName('compileClasspath')
+                  def files = [:].withDefault { [] }
+                  cfg.incoming.artifacts.artifacts.each { a -> files[a.id.componentIdentifier] << a.file.absolutePath }
+                  def declared = cfg.incoming.resolutionResult.root.dependencies
+                    .findAll { it instanceof org.gradle.api.artifacts.result.ResolvedDependencyResult }
+                    .collect { it.selected.id }
+                    .findAll { it instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier }
+                    .collect { id -> [id: "${id.group}:${id.module}".toString(), files: files[id]] }
+                  def data = [classes: project.sourceSets.main.output.classesDirs.files.collect { it.absolutePath }, classpath: cfg.files.collect { it.absolutePath }, declared: declared]
+                  new File(System.getenv('RUNNER_TEMP'), "declared${project.path.replace(':', '_')}.json").text = groovy.json.JsonOutput.toJson(data)
+                }
+              }
+            }
+          }
+          EOF
+          rm -f "$RUNNER_TEMP"/declared*.json
+          ./gradlew --no-daemon --no-configuration-cache --init-script "$RUNNER_TEMP/declared-deps.gradle" classes declaredDependencies
+          python3 -I - <<'EOF'
+          import glob, json, os, subprocess, zipfile
+
+          tmp = os.environ["RUNNER_TEMP"]
+          repo = os.getcwd() + os.sep
+          unused = []
+          for f in glob.glob(os.path.join(tmp, "declared*.json")):
+              data = json.load(open(f))
+              classes = [c for c in data["classes"] if os.path.isdir(c)]
+              if not classes:
+                  continue
+              cmd = ["jdeps", "-summary", "--ignore-missing-deps", "--multi-release", "base", "--class-path", os.pathsep.join(data["classpath"]), *classes]
+              used = {line.split(" -> ")[1].strip() for line in subprocess.run(cmd, capture_output=True, text=True).stdout.splitlines() if " -> " in line}
+              for d in data["declared"]:
+                  jars = [j for j in d["files"] if j.endswith(".jar") and not j.startswith(repo)]
+                  with_classes = [j for j in jars if any(n.endswith(".class") for n in zipfile.ZipFile(j).namelist())]
+                  if with_classes and not any(os.path.basename(j) in used for j in with_classes):
+                      unused.append(d["id"])
+          json.dump(unused, open(os.path.join(tmp, "unused-deps.json"), "w"))
+          print(f"Unused declared dependencies: {', '.join(sorted(set(unused))) or 'none'}")
+          EOF
+      - id: s10_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s10_0.conclusion == 'success' }}
+        name: Unused code · DC-3 · Install PMD
+        run: |
+          # Several tools of one job install it: the first install (checksum-verified) serves the others.
+          if [ -x "$RUNNER_TEMP/pmd-bin-7.29.0/bin/pmd" ]; then echo "PMD 7.29.0 is installed."; exit 0; fi
+          curl -sSfL -o "$RUNNER_TEMP/pmd.zip" https://github.com/pmd/pmd/releases/download/pmd_releases/7.29.0/pmd-dist-7.29.0-bin.zip
+          echo "d27177c185b837fa57f097e482d1253468aa035379c5eb2671fa0a279109b179  $RUNNER_TEMP/pmd.zip" | sha256sum -c -
+          rm -rf "$RUNNER_TEMP/pmd-bin-7.29.0" && unzip -q "$RUNNER_TEMP/pmd.zip" -d "$RUNNER_TEMP"
+      - id: s10_2
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s10_1.conclusion == 'success' }}
+        name: Unused code · DC-3 · Block on unused dependencies the change declares and on new dead code
+        env:
+          RULES: category/java/bestpractices.xml/UnusedPrivateField,category/java/bestpractices.xml/UnusedPrivateMethod,category/java/bestpractices.xml/UnusedLocalVariable,category/java/bestpractices.xml/UnusedFormalParameter,category/java/bestpractices.xml/UnusedAssignment
+        run: |
+          python3 -I - <<'EOF' > "$RUNNER_TEMP/unused-java.txt"
+          import json, os
+
+          changed = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "changed-code.json")))["files"]
+          for path, lines in sorted(changed.items()):
+              if lines and path.endswith(".java") and os.path.isfile(path):
+                  print(path)
+          EOF
+          rm -f "$RUNNER_TEMP/unused-pmd.json"
+          if [ -s "$RUNNER_TEMP/unused-java.txt" ]; then
+            "$RUNNER_TEMP/pmd-bin-7.29.0/bin/pmd" check --no-progress --no-cache --no-fail-on-violation --file-list "$RUNNER_TEMP/unused-java.txt" -R "$RULES" -f json -r "$RUNNER_TEMP/unused-pmd.json"
+          fi
+          python3 -I - <<'EOF'
+          import json, os, subprocess
+
+          tmp = os.environ["RUNNER_TEMP"]
+          changed = json.load(open(os.path.join(tmp, "changed-code.json")))
+
+          def build_text(root):
+              out = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, check=True).stdout.decode()
+              return " ".join(open(os.path.join(root, p), encoding="utf-8", errors="replace").read() for p in out.split("\0")
+                              if p.endswith(("pom.xml", ".gradle", ".gradle.kts", ".toml", ".sbt")) and os.path.isfile(os.path.join(root, p)))
+
+          old = build_text(os.path.join(tmp, "quality-base")) if changed["base"] else ""
+          bad = 0
+          for dep in sorted(set(json.load(open(os.path.join(tmp, "unused-deps.json"))))):
+              artifact = dep.split(":")[1]
+              if not changed["base"] or artifact not in old:
+                  bad += 1
+                  print(f"::error::Unused dependency {dep}")
+              else:
+                  print(f"::warning::Unused dependency {dep} (declared before this change)")
+          report = os.path.join(tmp, "unused-pmd.json")
+          if os.path.exists(report):
+              for f in json.load(open(report)).get("files", []):
+                  for v in f["violations"]:
+                      if set(range(v["beginline"], v["endline"] + 1)) & set(changed["files"].get(f["filename"], [])):
+                          bad += 1
+                          print(f"::error file={f['filename']},line={v['beginline']},title=PMD {v['rule']}::{v['description']}")
+          print(f"{bad} unused dependency(ies) or dead code introduced by this change")
+          raise SystemExit(1 if bad else 0)
+          EOF
+  architecture:
+    name: Architecture rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - id: s0_0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: s0_1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - id: setup
+        run: ./gradlew --no-daemon testClasses
+      # Analyze the module dependency graph and fail on any cycle
+      - id: s1_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Changed code · MO-1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          path: .quality-base
+          persist-credentials: false
+      - id: s1_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s1_0.conclusion == 'success' }}
+        name: Changed code · MO-1 · List the changed files and lines
+        run: |
+          rm -rf "$RUNNER_TEMP/quality-base"
+          mv .quality-base "$RUNNER_TEMP/quality-base"
+          python3 -I - <<'EOF'
+          import difflib, json, os, subprocess
+
+          tmp = os.environ["RUNNER_TEMP"]
+          old_root = os.path.join(tmp, "quality-base")
+          event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
+          base = (event.get("pull_request") or {}).get("base", {}).get("sha") or (event.get("merge_group") or {}).get("base_sha")
+
+          def tracked(root):
+              out = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, check=True).stdout
+              return {p for p in out.decode("utf-8", "surrogateescape").split("\0") if p and os.path.isfile(os.path.join(root, p))}
+
+          def lines(path):
+              with open(path, "rb") as f:
+                  return f.read().decode("utf-8", "replace").splitlines()
+
+          files, added, deleted = {}, [], []
+          if base:
+              new, old = tracked("."), tracked(old_root)
+              for p in sorted(new):
+                  b = lines(p)
+                  if p not in old:
+                      added.append(p)
+                      files[p] = list(range(1, len(b) + 1))
+                      continue
+                  a = lines(os.path.join(old_root, p))
+                  if a == b:
+                      continue
+                  changed = []
+                  for tag, _, _, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+                      if tag in ("replace", "insert"):
+                          changed.extend(range(j1 + 1, j2 + 1))
+                  files[p] = changed
+              deleted = sorted(old - new)
+              print(f"{len(files)} changed file(s), {len(added)} of them added, {len(deleted)} deleted, against {base}")
+          else:
+              print("::notice::No base commit for this event: there is no new or changed code to compare.")
+          json.dump({"base": base, "files": files, "added": added, "deleted": deleted},
+                    open(os.path.join(tmp, "changed-code.json"), "w"))
+          EOF
+      # Analyze the module dependency graph and fail on any cycle
+      - id: s2_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Package dependency cycles · MO-1
+        run: |
+          rm -rf "$RUNNER_TEMP/module-graph" && mkdir -p "$RUNNER_TEMP/module-graph"
+          python3 -I - <<'EOF'
+          import json, os, re
+
+          tmp = os.environ["RUNNER_TEMP"]
+          SKIP = {".git", "node_modules", "target", "build", "out", ".gradle", ".idea", ".bsp", ".metals", ".bloop"}
+          PACKAGE = re.compile(r"^\s*package\s+(?!object\b)([\w.]+)", re.M)
+          IMPORT = re.compile(r"^\s*import\s+(?:static\s+)?([\w.]+)", re.M)
+
+          def graph(root):
+              files = {}
+              for d, dirs, names in os.walk(root):
+                  dirs[:] = [x for x in dirs if x not in SKIP]
+                  if os.path.basename(d) == "src":  # source sets: main code only
+                      dirs[:] = [x for x in dirs if x == "main" or not (x == "it" or "test" in x.lower())]
+                  for name in names:
+                      if name.endswith((".java", ".kt", ".scala")):
+                          text = open(os.path.join(d, name), encoding="utf-8", errors="replace").read()
+                          pkg = ".".join(PACKAGE.findall(text.split("import ", 1)[0] if "import " in text else text))
+                          files[os.path.join(d, name)] = (pkg, IMPORT.findall(text))
+              own = {pkg for pkg, _ in files.values() if pkg}
+              edges = {}
+              for pkg, imports in files.values():
+                  if not pkg:
+                      continue
+                  deps = edges.setdefault(pkg, set())
+                  for imp in imports:
+                      parts = imp.split(".")
+                      target = next((p for p in (".".join(parts[:i]) for i in range(len(parts), 0, -1)) if p in own), None)
+                      if target and target != pkg:
+                          deps.add(target)
+              return {k: sorted(v) for k, v in sorted(edges.items())}
+
+          json.dump(graph("."), open(os.path.join(tmp, "module-graph", "head.json"), "w"))
+          if json.load(open(os.path.join(tmp, "changed-code.json")))["base"]:
+              json.dump(graph(os.path.join(tmp, "quality-base")), open(os.path.join(tmp, "module-graph", "base.json"), "w"))
+          EOF
+      - id: s2_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s2_0.conclusion == 'success' }}
+        name: Package dependency cycles · MO-1 · Block on new dependency cycles
+        run: |
+          python3 -I - <<'EOF'
+          import json, os
+
+          folder = os.path.join(os.environ["RUNNER_TEMP"], "module-graph")
+
+          def load(name):
+              path = os.path.join(folder, name)
+              return json.load(open(path)) if os.path.exists(path) else None
+
+          def cycles(graph):
+              """Strongly connected components with more than one module (Tarjan, iterative)."""
+              index, low, on, stack, out, n = {}, {}, set(), [], [], 0
+              nodes = set(graph) | {d for ds in graph.values() for d in ds}
+              for root in sorted(nodes):
+                  if root in index:
+                      continue
+                  work = [(root, iter(graph.get(root, [])))]
+                  index[root] = low[root] = n; n += 1; stack.append(root); on.add(root)
+                  while work:
+                      v, it = work[-1]
+                      w = next(it, None)
+                      if w is not None:
+                          if w not in index:
+                              index[w] = low[w] = n; n += 1; stack.append(w); on.add(w)
+                              work.append((w, iter(graph.get(w, []))))
+                          elif w in on:
+                              low[v] = min(low[v], index[w])
+                          continue
+                      work.pop()
+                      if work:
+                          low[work[-1][0]] = min(low[work[-1][0]], low[v])
+                      if low[v] == index[v]:
+                          c = []
+                          while True:
+                              w = stack.pop(); on.discard(w); c.append(w)
+                              if w == v:
+                                  break
+                          if len(c) > 1:
+                              out.append(sorted(c))
+              return out
+
+          head, base = load("head.json"), load("base.json")
+          old = [set(c) for c in cycles(base)] if base is not None else None
+          new = []
+          for c in cycles(head):
+              shown = " -> ".join(c[:8]) + (f" (+{len(c) - 8} more)" if len(c) > 8 else "")
+              if old is not None and any(set(c) <= o for o in old):
+                  print(f"::warning::Dependency cycle already in the base commit: {shown}")
+              else:
+                  new.append(c)
+                  print(f"::error::Dependency cycle{'' if old is None else ' introduced by this change'}: {shown}")
+          print(f"{len(head)} module(s), {len(new)} blocking cycle(s)")
+          raise SystemExit(1 if new else 0)
+          EOF
+  secretScan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - id: s0_0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: s0_1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - id: setup
+        run: ./gradlew --no-daemon testClasses
+      # Run secret scanning on the change
+      - id: s1_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Gitleaks · SC-1
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+      - id: s1_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s1_0.conclusion == 'success' }}
+        name: Gitleaks · SC-1 · Scan
+        run: '"$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose .'
+  dependencyChanges:
+    name: Dependency changes
+    needs:
+      - changes
+    if: needs.changes.outputs.dependencyChanges == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - id: s0_0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: s0_1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - id: setup
+        run: ./gradlew --no-daemon testClasses
+      # Scan dependencies and run an end-of-life check, and block the change on critical vulnerabilities or components past end of life
+      - id: s1_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: CycloneDX SBOM · SC-2, DC-1
+        run: |
+          src=${SBOM_SRC:-.}
+          out="$GITHUB_WORKSPACE/${SBOM_OUT:-sbom}"
+          fail() { if [ -n "${SBOM_OPTIONAL:-}" ]; then echo "::warning::Could not build the SBOM of $src."; exit 0; fi; exit 1; }
+          mkdir -p "$out"
+          cat > "$RUNNER_TEMP/cyclonedx.gradle" <<'EOF'
+          import org.cyclonedx.gradle.CyclonedxPlugin
+
+          initscript {
+            repositories { gradlePluginPortal() }
+            dependencies { classpath 'org.cyclonedx.bom:org.cyclonedx.bom.gradle.plugin:3.6.1' }
+          }
+          rootProject { apply plugin: CyclonedxPlugin }
+          EOF
+          (cd "$src" && ./gradlew --no-daemon --init-script "$RUNNER_TEMP/cyclonedx.gradle" cyclonedxBom && cp build/reports/cyclonedx/bom.json "$out/app.cdx.json") || fail
+      - id: s1_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s1_0.conclusion == 'success' }}
+        name: CycloneDX SBOM · SC-2, DC-1 · Check the SBOM lists components
+        run: |
+          python3 - <<'EOF'
+          import glob, json
+
+          files = glob.glob("sbom/*.cdx.json")
+          count = sum(len(json.load(open(f)).get("components", [])) for f in files)
+          if not count:
+              print("::error::The build produced no SBOM components (sbom/*.cdx.json).")
+              raise SystemExit(1)
+          print(f"{len(files)} SBOM file(s), {count} component(s)")
+          EOF
+      - id: s1_2
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s1_1.conclusion == 'success' }}
+        name: CycloneDX SBOM · SC-2, DC-1 · Upload the SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ github.job }}
+          path: sbom/
+          if-no-files-found: error
+      # Scan dependencies and run an end-of-life check, and block the change on critical vulnerabilities or components past end of life
+      - id: s2_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: OSV-Scanner · SC-2, DC-1
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/osv-scanner" https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64
+          echo "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+      - id: s2_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s2_0.conclusion == 'success' }}
+        name: OSV-Scanner · SC-2, DC-1 · Scan the SBOM
+        run: |
+          args=()
+          for f in sbom/*.cdx.json; do args+=(--lockfile "$f"); done
+          status=0
+          "$RUNNER_TEMP/osv-scanner" scan source --format json "${args[@]}" > osv.json || status=$?
+          if [ "$status" -gt 1 ]; then echo "::error::OSV-Scanner failed (exit $status)"; exit "$status"; fi
+      - id: s2_2
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s2_1.conclusion == 'success' }}
+        name: OSV-Scanner · SC-2, DC-1 · Block on critical vulnerabilities and malicious packages
+        run: |
+          python3 - <<'EOF'
+          import json
+
+          found, bad = 0, []
+          for res in json.load(open("osv.json")).get("results", []):
+              for p in res.get("packages", []):
+                  pkg = p["package"]
+                  for g in p.get("groups", []):
+                      found += 1
+                      try:
+                          score = float(g.get("max_severity") or 0)
+                      except ValueError:
+                          score = 0
+                      malicious = any(i.startswith("MAL-") for i in g.get("ids", []))
+                      if score >= 9 or malicious:
+                          why = "malicious package" if malicious else f"CVSS {score}"
+                          bad.append(f'{pkg["name"]} {pkg["version"]}: {", ".join(g["ids"])} ({why})')
+          for b in bad:
+              print(f"::error::{b}")
+          print(f"{found} vulnerability group(s), {len(bad)} critical or malicious")
+          raise SystemExit(1 if bad else 0)
+          EOF
+      # Scan dependencies and run an end-of-life check, and block the change on critical vulnerabilities or components past end of life
+      - id: s3_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: End-of-life check (endoflife.date) · SC-2, DC-1
+        env:
+          RUNTIME: java
+        run: |
+          python3 - <<'EOF'
+          import glob, json, os, re, subprocess, urllib.parse, urllib.request
+
+          API = "https://endoflife.date/api/v1"
+
+          def get(path):
+              with urllib.request.urlopen(API + path, timeout=60) as r:
+                  return json.load(r)
+
+          products = {urllib.parse.unquote(i["identifier"]): i["product"]["name"] for i in get("/identifiers/purl")["result"]}
+          found = set()
+          if os.environ["RUNTIME"] == "node":
+              v = subprocess.run(["node", "-p", "process.versions.node"], capture_output=True, text=True, check=True).stdout.strip()
+              found.add(("nodejs", v, "Node.js runtime"))
+          else:
+              out = subprocess.run(["java", "-XshowSettings:properties", "-version"], capture_output=True, text=True).stderr
+              v = re.search(r"java\.specification\.version = (\S+)", out).group(1)
+              found.add(("eclipse-temurin", v.removeprefix("1."), "Java runtime"))
+          for f in glob.glob("sbom/*.cdx.json"):
+              for c in json.load(open(f)).get("components", []):
+                  base, _, version = (c.get("purl") or "").split("?")[0].rpartition("@")
+                  product = products.get(urllib.parse.unquote(base))
+                  if product and version:
+                      found.add((product, version, c.get("name", base)))
+
+          releases, bad = {}, []
+          for product, version, what in sorted(found):
+              if product not in releases:
+                  releases[product] = get(f"/products/{product}")["result"]["releases"]
+              cycles = [r for r in releases[product] if version == r["name"] or version.startswith(r["name"] + ".")]
+              if not cycles:
+                  continue
+              cycle = max(cycles, key=lambda r: len(r["name"]))
+              if cycle["isEol"]:
+                  bad.append(f'{what} {version} is past end of life ({product} {cycle["name"]}, since {cycle["eolFrom"]})')
+          for b in bad:
+              print(f"::error::{b}")
+          print(f"{len(found)} component(s) with a release calendar, {len(bad)} past end of life")
+          raise SystemExit(1 if bad else 0)
+          EOF
+  repoFiles:
+    name: Repository files
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - id: s0_0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: s0_1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - id: setup
+        run: ./gradlew --no-daemon testClasses
+      # Check the README for purpose, build, test, run, and deploy sections
+      - id: s1_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: README sections · KC-1
+        run: |
+          cat > "$RUNNER_TEMP/gate_policy.py" <<'EOF'
+          """Findings in new or changed code fail the gate. A whole-codebase or configuration shortfall is a warning on
+          pull_request and merge_group events and an error on push and schedule (and any other event)."""
+          import os
+
+          BLOCKING = os.environ.get("GITHUB_EVENT_NAME") not in ("pull_request", "merge_group")
+
+
+          def shortfall(message, where=""):
+              """Reports a shortfall at the event's level; returns True when it blocks."""
+              print(f"::{'error' if BLOCKING else 'warning'}{' ' + where if where else ''}::{message}")
+              return BLOCKING
+          EOF
+      - id: s1_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s1_0.conclusion == 'success' }}
+        name: README sections · KC-1 · Check the README for purpose, build, test, run and deploy sections
+        run: |
+          python3 -I - <<'EOF'
+          import glob, os, re, sys
+
+          sys.path.insert(0, os.environ["RUNNER_TEMP"])
+          from gate_policy import shortfall
+
+          readme = next(iter(sorted(glob.glob("README*") + glob.glob("readme*"))), None)
+          if not readme:
+              raise SystemExit(1 if shortfall("No README in the repository root.") else 0)
+          text = open(readme, encoding="utf-8", errors="replace").read()
+          lines = text.splitlines()
+          headings = [l.lstrip("#= ").strip() for i, l in enumerate(lines) if re.match(r"\s*(#{1,6}|={1,6})\s+\S", l)
+                      or (i + 1 < len(lines) and re.fullmatch(r"\s*(=+|-+|~+)\s*", lines[i + 1]) and l.strip())]
+          SECTIONS = {
+              "purpose": r"purpose|about|overview|introduction|description|what|why|cel|opis|o projekcie|wprowadzenie|przegląd",
+              "build": r"build|compil|install|setup|set up|getting started|prerequisites|budowa|kompil|instalac|przygotowanie",
+              "test": r"test",
+              "run": r"run|usage|start|launch|develop|uruchom|użycie|start",
+              "deploy": r"deploy|release|publish|ship|production|wdroż|wdraż|wydani|publikac|produkc",
+          }
+          intro = re.split(r"\n\s*#{2,6}\s", text, maxsplit=1)[0]
+          missing = [s for s, r in SECTIONS.items() if not any(re.search(rf"\b(?:{r})", h, re.I) for h in headings)
+                     and not (s == "purpose" and len(re.sub(r"(?m)^\s*#.*$", "", intro).split()) >= 10)]
+          print(f"{readme}: sections {', '.join(headings) or 'none'}")
+          blocking = [s for s in missing if shortfall(f"The README has no {s} section", f"file={readme}")]
+          raise SystemExit(1 if blocking else 0)
+          EOF
+      # Check that the ownership file assigns a team to every module
+      - id: s2_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Code owners · KC-3
+        run: |
+          cat > "$RUNNER_TEMP/gate_policy.py" <<'EOF'
+          """Findings in new or changed code fail the gate. A whole-codebase or configuration shortfall is a warning on
+          pull_request and merge_group events and an error on push and schedule (and any other event)."""
+          import os
+
+          BLOCKING = os.environ.get("GITHUB_EVENT_NAME") not in ("pull_request", "merge_group")
+
+
+          def shortfall(message, where=""):
+              """Reports a shortfall at the event's level; returns True when it blocks."""
+              print(f"::{'error' if BLOCKING else 'warning'}{' ' + where if where else ''}::{message}")
+              return BLOCKING
+          EOF
+      - id: s2_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s2_0.conclusion == 'success' }}
+        name: Code owners · KC-3 · Check the ownership file assigns an owner to every module
+        env:
+          BUILD_FILES: pom.xml,build.gradle,build.gradle.kts,build.sbt
+        run: |
+          python3 -I - <<'EOF'
+          import os, re, subprocess, sys
+
+          sys.path.insert(0, os.environ["RUNNER_TEMP"])
+          from gate_policy import shortfall
+
+          owners_file = next((p for p in (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS") if os.path.exists(p)), None)
+          if not owners_file:
+              raise SystemExit(1 if shortfall("No CODEOWNERS file (.github/CODEOWNERS, CODEOWNERS or docs/CODEOWNERS).") else 0)
+
+          def regex(pattern):
+              anchored = pattern.startswith("/") or "/" in pattern.rstrip("/")
+              body, i, out = pattern.strip("/"), 0, ""
+              while i < len(body):
+                  if body.startswith("**/", i):
+                      out, i = out + "(?:.*/)?", i + 3
+                  elif body.startswith("/**", i):
+                      out, i = out + "/.*", i + 3
+                  elif body.startswith("**", i):
+                      out, i = out + ".*", i + 2
+                  elif body[i] == "*":
+                      out, i = out + "[^/]*", i + 1
+                  elif body[i] == "?":
+                      out, i = out + "[^/]", i + 1
+                  else:
+                      out, i = out + re.escape(body[i]), i + 1
+              return re.compile(("^" if anchored else "^(?:.*/)?") + out + ("/.*$" if pattern.endswith("/") else "(?:/.*)?$"))
+
+          rules = []
+          for line in open(owners_file, encoding="utf-8"):
+              parts = line.split("#", 1)[0].split()
+              if parts:
+                  rules.append((regex(parts[0]), parts[1:]))
+          names = set(os.environ["BUILD_FILES"].split(","))
+          out = subprocess.run(["git", "ls-files", "-z"], capture_output=True, check=True).stdout.decode()
+          modules = sorted({p for p in out.split("\0") if os.path.basename(p) in names and "node_modules/" not in p} | {os.environ["BUILD_FILES"].split(",")[0]})
+          unowned = []
+          for build_file in modules:
+              owner = next((o for r, o in reversed(rules) if r.match(build_file)), [])
+              module = os.path.dirname(build_file) or "(root)"
+              print(f"{module}: {' '.join(owner) or '-'}")
+              if not owner:
+                  unowned.append(module)
+          blocking = [m for m in unowned if shortfall(f"No owner for module {m}", f"file={owners_file}")]
+          raise SystemExit(1 if blocking else 0)
+          EOF

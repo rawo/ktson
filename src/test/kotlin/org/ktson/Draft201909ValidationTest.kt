@@ -7,6 +7,8 @@ import kotlinx.serialization.json.*
 
 class Draft201909ValidationTest :
     DescribeSpec({
+        tags(RequirementTags.CRITICAL_PATHS)
+
     val validator = JsonValidator()
 
     describe("Draft 2019-09: Type Validation") {

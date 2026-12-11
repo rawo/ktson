@@ -32,7 +32,7 @@ Semantic Versioning, as the CHANGELOG promises:
 
 Use $ARGUMENTS if given, but say so if it contradicts the commits. State the version and the reason before editing.
 
-Look at `TEST_SUITE_REF` in `.github/workflows/build.yml` too. If its date comment is more than a month old, offer
+Look at `TEST_SUITE_REF` in `.github/workflows/ci.yml` too. If its date comment is more than a month old, offer
 `/bump-test-suite` before releasing, as a separate commit. Don't do it unasked.
 
 ## 3. Edit, on `release/<version>`

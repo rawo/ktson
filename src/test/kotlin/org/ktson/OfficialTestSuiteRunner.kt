@@ -13,6 +13,8 @@ import java.io.File
  */
 class OfficialTestSuiteRunner :
     DescribeSpec({
+        tags(RequirementTags.CRITICAL_PATHS)
+
     // For Draft 2020-12, format is annotation by default (not assertion)
     // For Draft 2019-09, format should be validated
     val testSuiteBase = File("../JSON-Schema-Test-Suite/tests")

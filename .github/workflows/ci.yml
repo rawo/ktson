@@ -1,0 +1,602 @@
+# CI · Test
+
+name: CI
+on:
+  pull_request: {}
+  push:
+    branches:
+      - master
+  merge_group: {}
+  # release.yml calls this workflow, so a release is built and checked exactly like master.
+  workflow_call:
+    inputs:
+      upload-jar:
+        description: Upload build/libs/*.jar as the "ktson-jars" artifact for the release job
+        type: boolean
+        default: false
+permissions:
+  contents: read
+env:
+  # The JSON Schema Test Suite commit the "Checkout JSON Schema Test Suite" steps fetch. Pinned so upstream additions
+  # cannot turn this build red on their own; bump it to the latest main SHA from time to time.
+  TEST_SUITE_REF: 5b0ee1613e45fcc2bddac00e07c19cd49b00d8a8 # main @ 2026-09-21
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  testSuite:
+    name: Test suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - id: s0_0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: suite
+        name: Checkout JSON Schema Test Suite
+        # OfficialTestSuiteRunner expects the suite as a sibling of the project and fails without it when CI is set.
+        run: |
+          SUITE_DIR="${{ github.workspace }}/../JSON-Schema-Test-Suite"
+          git init -q "$SUITE_DIR"
+          git -C "$SUITE_DIR" remote add origin https://github.com/json-schema-org/JSON-Schema-Test-Suite.git
+          git -C "$SUITE_DIR" fetch -q --depth 1 origin "$TEST_SUITE_REF"
+          git -C "$SUITE_DIR" checkout -q FETCH_HEAD
+      - id: s0_1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - id: setup
+        run: ./gradlew --no-daemon testClasses
+      # Send oversized input and assert it is rejected or bounded
+      - id: s1_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Tests tagged OL-1
+        env:
+          TEST_TAG: OL-1
+          TAG_CHECKS: Send oversized input and assert it is rejected or bounded
+        run: |
+          cat > "$RUNNER_TEMP/tagged-tests.gradle" <<'EOF'
+          gradle.projectsEvaluated {
+            allprojects {
+              tasks.withType(Test).configureEach {
+                inputs.property('testTag', System.getenv('TEST_TAG'))
+                systemProperty 'kotest.tags', System.getenv('TEST_TAG')
+              }
+            }
+          }
+          EOF
+          find . -type d -path '*/build/test-results' -prune -exec rm -rf {} +
+          ./gradlew --no-daemon --init-script "$RUNNER_TEMP/tagged-tests.gradle" test
+      - id: s1_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s1_0.conclusion == 'success' }}
+        name: Tests tagged OL-1 · Check tests tagged OL-1 ran
+        env:
+          REPORTS: "**/build/test-results/**/*.xml"
+          TAG_CHECKS: Send oversized input and assert it is rejected or bounded
+        run: |
+          ran=$(python3 -c 'import glob, os, xml.etree.ElementTree as ET; print(sum(c.find("skipped") is None for f in glob.glob(os.environ["REPORTS"], recursive=True) for c in ET.parse(f).iter("testcase")))')
+          if [ "$ran" -eq 0 ]; then echo "::error::No test tagged OL-1 ran.${TAG_CHECKS:+ Expected tests for: $TAG_CHECKS}"; exit 1; fi
+          echo "$ran test(s) tagged OL-1 ran"
+      # Trigger errors and assert responses carry no stack traces, internal identifiers, or sensitive fields
+      - id: s2_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Tests tagged CF-2
+        env:
+          TEST_TAG: CF-2
+          TAG_CHECKS: Trigger errors and assert responses carry no stack traces, internal identifiers, or sensitive fields
+        run: |
+          cat > "$RUNNER_TEMP/tagged-tests.gradle" <<'EOF'
+          gradle.projectsEvaluated {
+            allprojects {
+              tasks.withType(Test).configureEach {
+                inputs.property('testTag', System.getenv('TEST_TAG'))
+                systemProperty 'kotest.tags', System.getenv('TEST_TAG')
+              }
+            }
+          }
+          EOF
+          find . -type d -path '*/build/test-results' -prune -exec rm -rf {} +
+          ./gradlew --no-daemon --init-script "$RUNNER_TEMP/tagged-tests.gradle" test
+      - id: s2_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s2_0.conclusion == 'success' }}
+        name: Tests tagged CF-2 · Check tests tagged CF-2 ran
+        env:
+          REPORTS: "**/build/test-results/**/*.xml"
+          TAG_CHECKS: Trigger errors and assert responses carry no stack traces, internal identifiers, or sensitive fields
+        run: |
+          ran=$(python3 -c 'import glob, os, xml.etree.ElementTree as ET; print(sum(c.find("skipped") is None for f in glob.glob(os.environ["REPORTS"], recursive=True) for c in ET.parse(f).iter("testcase")))')
+          if [ "$ran" -eq 0 ]; then echo "::error::No test tagged CF-2 ran.${TAG_CHECKS:+ Expected tests for: $TAG_CHECKS}"; exit 1; fi
+          echo "$ran test(s) tagged CF-2 ran"
+      # Send malformed and oversized input and assert it is rejected
+      - id: s3_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Tests tagged IN-1
+        env:
+          TEST_TAG: IN-1
+          TAG_CHECKS: Send malformed and oversized input and assert it is rejected
+        run: |
+          cat > "$RUNNER_TEMP/tagged-tests.gradle" <<'EOF'
+          gradle.projectsEvaluated {
+            allprojects {
+              tasks.withType(Test).configureEach {
+                inputs.property('testTag', System.getenv('TEST_TAG'))
+                systemProperty 'kotest.tags', System.getenv('TEST_TAG')
+              }
+            }
+          }
+          EOF
+          find . -type d -path '*/build/test-results' -prune -exec rm -rf {} +
+          ./gradlew --no-daemon --init-script "$RUNNER_TEMP/tagged-tests.gradle" test
+      - id: s3_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s3_0.conclusion == 'success' }}
+        name: Tests tagged IN-1 · Check tests tagged IN-1 ran
+        env:
+          REPORTS: "**/build/test-results/**/*.xml"
+          TAG_CHECKS: Send malformed and oversized input and assert it is rejected
+        run: |
+          ran=$(python3 -c 'import glob, os, xml.etree.ElementTree as ET; print(sum(c.find("skipped") is None for f in glob.glob(os.environ["REPORTS"], recursive=True) for c in ET.parse(f).iter("testcase")))')
+          if [ "$ran" -eq 0 ]; then echo "::error::No test tagged IN-1 ran.${TAG_CHECKS:+ Expected tests for: $TAG_CHECKS}"; exit 1; fi
+          echo "$ran test(s) tagged IN-1 ran"
+      # Build and run the tests from a clean checkout with the documented command
+      - id: s7_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Build and test · AN-3
+        run: ./gradlew --no-daemon build
+      - id: jars
+        if: ${{ inputs.upload-jar && steps.s7_0.conclusion == 'success' }}
+        name: Upload JARs for the release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ktson-jars
+          path: build/libs/*.jar
+          if-no-files-found: error
+          retention-days: 7
+      # Run the tests for critical business paths and block the merge on failure
+      - id: s8_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Tests tagged TE-1
+        env:
+          TEST_TAG: TE-1
+          TAG_CHECKS: Run the tests for critical business paths and block the merge on failure
+        run: |
+          cat > "$RUNNER_TEMP/tagged-tests.gradle" <<'EOF'
+          gradle.projectsEvaluated {
+            allprojects {
+              tasks.withType(Test).configureEach {
+                inputs.property('testTag', System.getenv('TEST_TAG'))
+                systemProperty 'kotest.tags', System.getenv('TEST_TAG')
+              }
+            }
+          }
+          EOF
+          find . -type d -path '*/build/test-results' -prune -exec rm -rf {} +
+          ./gradlew --no-daemon --init-script "$RUNNER_TEMP/tagged-tests.gradle" test
+      - id: s8_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s8_0.conclusion == 'success' }}
+        name: Tests tagged TE-1 · Check tests tagged TE-1 ran
+        env:
+          REPORTS: "**/build/test-results/**/*.xml"
+          TAG_CHECKS: Run the tests for critical business paths and block the merge on failure
+        run: |
+          ran=$(python3 -c 'import glob, os, xml.etree.ElementTree as ET; print(sum(c.find("skipped") is None for f in glob.glob(os.environ["REPORTS"], recursive=True) for c in ET.parse(f).iter("testcase")))')
+          if [ "$ran" -eq 0 ]; then echo "::error::No test tagged TE-1 ran.${TAG_CHECKS:+ Expected tests for: $TAG_CHECKS}"; exit 1; fi
+          echo "$ran test(s) tagged TE-1 ran"
+      # Report line coverage for the whole codebase and for new code, and fail below the target
+      - id: s9_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Changed code · TE-2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          path: .quality-base
+          persist-credentials: false
+      - id: s9_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s9_0.conclusion == 'success' }}
+        name: Changed code · TE-2 · List the changed files and lines
+        run: |
+          rm -rf "$RUNNER_TEMP/quality-base"
+          mv .quality-base "$RUNNER_TEMP/quality-base"
+          python3 -I - <<'EOF'
+          import difflib, json, os, subprocess
+
+          tmp = os.environ["RUNNER_TEMP"]
+          old_root = os.path.join(tmp, "quality-base")
+          event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
+          base = (event.get("pull_request") or {}).get("base", {}).get("sha") or (event.get("merge_group") or {}).get("base_sha")
+
+          def tracked(root):
+              out = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, check=True).stdout
+              return {p for p in out.decode("utf-8", "surrogateescape").split("\0") if p and os.path.isfile(os.path.join(root, p))}
+
+          def lines(path):
+              with open(path, "rb") as f:
+                  return f.read().decode("utf-8", "replace").splitlines()
+
+          files, added, deleted = {}, [], []
+          if base:
+              new, old = tracked("."), tracked(old_root)
+              for p in sorted(new):
+                  b = lines(p)
+                  if p not in old:
+                      added.append(p)
+                      files[p] = list(range(1, len(b) + 1))
+                      continue
+                  a = lines(os.path.join(old_root, p))
+                  if a == b:
+                      continue
+                  changed = []
+                  for tag, _, _, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+                      if tag in ("replace", "insert"):
+                          changed.extend(range(j1 + 1, j2 + 1))
+                  files[p] = changed
+              deleted = sorted(old - new)
+              print(f"{len(files)} changed file(s), {len(added)} of them added, {len(deleted)} deleted, against {base}")
+          else:
+              print("::notice::No base commit for this event: there is no new or changed code to compare.")
+          json.dump({"base": base, "files": files, "added": added, "deleted": deleted},
+                    open(os.path.join(tmp, "changed-code.json"), "w"))
+          EOF
+      # Report line coverage for the whole codebase and for new code, and fail below the target
+      - id: s10_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Line coverage · TE-2
+        run: |
+          cat > "$RUNNER_TEMP/jacoco.gradle" <<'EOF'
+          allprojects {
+            pluginManager.withPlugin('java') {
+              apply plugin: 'jacoco'
+              jacoco { toolVersion = '0.8.16' }
+              tasks.named('jacocoTestReport') { reports { xml.required = true } }
+              tasks.named('test') { finalizedBy 'jacocoTestReport' }
+            }
+          }
+          EOF
+          ./gradlew --no-daemon --init-script "$RUNNER_TEMP/jacoco.gradle" test
+      - id: s10_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s10_0.conclusion == 'success' }}
+        name: Line coverage · TE-2 · Load the gate policy
+        run: |
+          cat > "$RUNNER_TEMP/gate_policy.py" <<'EOF'
+          """Findings in new or changed code fail the gate. A whole-codebase or configuration shortfall is a warning on
+          pull_request and merge_group events and an error on push and schedule (and any other event)."""
+          import os
+
+          BLOCKING = os.environ.get("GITHUB_EVENT_NAME") not in ("pull_request", "merge_group")
+
+
+          def shortfall(message, where=""):
+              """Reports a shortfall at the event's level; returns True when it blocks."""
+              print(f"::{'error' if BLOCKING else 'warning'}{' ' + where if where else ''}::{message}")
+              return BLOCKING
+          EOF
+      - id: s10_2
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s10_1.conclusion == 'success' }}
+        name: Line coverage · TE-2 · Block below the coverage target
+        env:
+          REPORTS: "**/build/reports/jacoco/test/jacocoTestReport.xml"
+          FORMAT: jacoco
+          TARGET: "85"
+        run: |
+          python3 -I - <<'EOF'
+          import glob, json, os, sys
+          import xml.etree.ElementTree as ET
+
+          tmp = os.environ["RUNNER_TEMP"]
+          sys.path.insert(0, tmp)
+          from gate_policy import shortfall
+
+          target = float(os.environ["TARGET"])
+          lines = {}  # source key -> {line number: covered}
+          for report in glob.glob(os.environ["REPORTS"], recursive=True):
+              if os.environ["FORMAT"] == "lcov":
+                  key = None
+                  for row in open(report, encoding="utf-8"):
+                      row = row.strip()
+                      if row.startswith("SF:"):
+                          key = os.path.relpath(row[3:]) if os.path.isabs(row[3:]) else row[3:]
+                      elif row.startswith("DA:") and key:
+                          n, hits = row[3:].split(",")[:2]
+                          lines.setdefault(key, {})[int(n)] = lines.get(key, {}).get(int(n), False) or int(float(hits)) > 0
+                  continue
+              root = ET.parse(report).getroot()
+              if os.environ["FORMAT"] == "jacoco":
+                  for pkg in root.iter("package"):
+                      for src in pkg.iter("sourcefile"):
+                          key = f'{pkg.get("name")}/{src.get("name")}'.lstrip("/")
+                          for line in src.iter("line"):
+                              if int(line.get("mi")) + int(line.get("ci")):
+                                  lines.setdefault(key, {})[int(line.get("nr"))] = int(line.get("ci")) > 0
+              else:  # cobertura
+                  for cls in root.iter("class"):
+                      name = cls.get("filename")
+                      name = os.path.relpath(name) if os.path.isabs(name) else name
+                      for line in cls.iter("line"):
+                          d = lines.setdefault(name, {})
+                          d[int(line.get("number"))] = d.get(int(line.get("number")), False) or int(line.get("hits")) > 0
+          total = sum(len(v) for v in lines.values())
+          if not total:
+              print(f"::error::No coverage data found ({os.environ['REPORTS']}).")
+              raise SystemExit(1)
+          covered = sum(sum(v.values()) for v in lines.values())
+          whole = 100 * covered / total
+          failed, short = [], []
+          print(f"Line coverage of the codebase: {whole:.1f}% ({covered} of {total} lines); target {target:g}%")
+          if whole < target:
+              short.append(f"Line coverage of the codebase is {whole:.1f}%, below the target of {target:g}%.")
+
+          changed = json.load(open(os.path.join(tmp, "changed-code.json")))
+          new_total = new_covered = 0
+          for path, numbers in changed["files"].items():
+              key = next((k for k in lines if path == k or path.endswith("/" + k)), None)
+              if not key:
+                  continue
+              measured = [n for n in numbers if n in lines[key]]
+              missed = [n for n in measured if not lines[key][n]]
+              new_total += len(measured)
+              new_covered += len(measured) - len(missed)
+              if missed:
+                  print(f"::notice file={path},line={missed[0]}::{len(missed)} new or changed line(s) not covered by tests")
+          if changed["base"] and new_total:
+              new = 100 * new_covered / new_total
+              print(f"Line coverage of new code: {new:.1f}% ({new_covered} of {new_total} lines)")
+              if new < target:
+                  failed.append(f"Line coverage of new code is {new:.1f}%, below the target of {target:g}%.")
+          elif changed["base"]:
+              print("No new or changed lines with coverage data.")
+          blocking = [m for m in short if shortfall(m)]
+          for f in failed:
+              print(f"::error::{f}")
+          raise SystemExit(1 if failed or blocking else 0)
+          EOF
+  concurrencyShutdown:
+    name: Concurrency and shutdown
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - id: s0_0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: s0_1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - id: setup
+        run: ./gradlew --no-daemon testClasses
+      # Run the test suite under the race detector
+      - id: s2_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Tests tagged CC-2
+        env:
+          TEST_TAG: CC-2
+          TAG_CHECKS: Run the test suite under the race detector
+        run: |
+          cat > "$RUNNER_TEMP/tagged-tests.gradle" <<'EOF'
+          gradle.projectsEvaluated {
+            allprojects {
+              tasks.withType(Test).configureEach {
+                inputs.property('testTag', System.getenv('TEST_TAG'))
+                systemProperty 'kotest.tags', System.getenv('TEST_TAG')
+              }
+            }
+          }
+          EOF
+          find . -type d -path '*/build/test-results' -prune -exec rm -rf {} +
+          ./gradlew --no-daemon --init-script "$RUNNER_TEMP/tagged-tests.gradle" test
+      - id: s2_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s2_0.conclusion == 'success' }}
+        name: Tests tagged CC-2 · Check tests tagged CC-2 ran
+        env:
+          REPORTS: "**/build/test-results/**/*.xml"
+          TAG_CHECKS: Run the test suite under the race detector
+        run: |
+          ran=$(python3 -c 'import glob, os, xml.etree.ElementTree as ET; print(sum(c.find("skipped") is None for f in glob.glob(os.environ["REPORTS"], recursive=True) for c in ET.parse(f).iter("testcase")))')
+          if [ "$ran" -eq 0 ]; then echo "::error::No test tagged CC-2 ran.${TAG_CHECKS:+ Expected tests for: $TAG_CHECKS}"; exit 1; fi
+          echo "$ran test(s) tagged CC-2 ran"
+  mutation:
+    name: Mutation testing
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - id: s0_0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: suite
+        name: Checkout JSON Schema Test Suite
+        # OfficialTestSuiteRunner expects the suite as a sibling of the project and fails without it when CI is set.
+        run: |
+          SUITE_DIR="${{ github.workspace }}/../JSON-Schema-Test-Suite"
+          git init -q "$SUITE_DIR"
+          git -C "$SUITE_DIR" remote add origin https://github.com/json-schema-org/JSON-Schema-Test-Suite.git
+          git -C "$SUITE_DIR" fetch -q --depth 1 origin "$TEST_SUITE_REF"
+          git -C "$SUITE_DIR" checkout -q FETCH_HEAD
+      - id: s0_1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - id: setup
+        run: ./gradlew --no-daemon testClasses
+      # Run mutation testing on core modules and fail below the target score
+      - id: s1_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Changed code · TE-5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          path: .quality-base
+          persist-credentials: false
+      - id: s1_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s1_0.conclusion == 'success' }}
+        name: Changed code · TE-5 · List the changed files and lines
+        run: |
+          rm -rf "$RUNNER_TEMP/quality-base"
+          mv .quality-base "$RUNNER_TEMP/quality-base"
+          python3 -I - <<'EOF'
+          import difflib, json, os, subprocess
+
+          tmp = os.environ["RUNNER_TEMP"]
+          old_root = os.path.join(tmp, "quality-base")
+          event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
+          base = (event.get("pull_request") or {}).get("base", {}).get("sha") or (event.get("merge_group") or {}).get("base_sha")
+
+          def tracked(root):
+              out = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, check=True).stdout
+              return {p for p in out.decode("utf-8", "surrogateescape").split("\0") if p and os.path.isfile(os.path.join(root, p))}
+
+          def lines(path):
+              with open(path, "rb") as f:
+                  return f.read().decode("utf-8", "replace").splitlines()
+
+          files, added, deleted = {}, [], []
+          if base:
+              new, old = tracked("."), tracked(old_root)
+              for p in sorted(new):
+                  b = lines(p)
+                  if p not in old:
+                      added.append(p)
+                      files[p] = list(range(1, len(b) + 1))
+                      continue
+                  a = lines(os.path.join(old_root, p))
+                  if a == b:
+                      continue
+                  changed = []
+                  for tag, _, _, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+                      if tag in ("replace", "insert"):
+                          changed.extend(range(j1 + 1, j2 + 1))
+                  files[p] = changed
+              deleted = sorted(old - new)
+              print(f"{len(files)} changed file(s), {len(added)} of them added, {len(deleted)} deleted, against {base}")
+          else:
+              print("::notice::No base commit for this event: there is no new or changed code to compare.")
+          json.dump({"base": base, "files": files, "added": added, "deleted": deleted},
+                    open(os.path.join(tmp, "changed-code.json"), "w"))
+          EOF
+      # Run mutation testing on core modules and fail below the target score
+      - id: s2_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Mutation testing · TE-5
+        env:
+          MUTATION_SCOPE: ${{ vars.MUTATION_SCOPE }}
+        run: |
+          python3 -I - <<'EOF'
+          import json, os, re
+
+          tmp = os.environ["RUNNER_TEMP"]
+          c = json.load(open(os.path.join(tmp, "changed-code.json")))
+          JS = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
+          TEST = re.compile(r"(^|/)(test|tests|__tests__|__mocks__|src/test|src/it|e2e)/|\.(test|spec)\.\w+$|\.d\.[mc]?ts$")
+          # Tooling, not production code: config files, dot-directories, scripts.
+          TOOLING = re.compile(r"(^|/)[^/]*\.config\.[^/]+$|(^|/)\.[^/]+/|^(scripts|tools|bin)/")
+
+          def glob_escape(path):
+              """Stryker and stryker4s read --mutate entries as globs: app/[id]/page.tsx must stay literal."""
+              return re.sub(r"([\\\[\]*?{}()!+@])", r"\\\1", path)
+
+          # One list per tool: stryker (JS/TS file globs), pit (class patterns) and pit_tests, stryker4s (Scala globs).
+          scope = {"stryker": [], "pit": [], "pit_tests": [], "stryker4s": []}
+          if os.environ.get("MUTATION_SCOPE"):
+              patterns = [p.strip() for p in os.environ["MUTATION_SCOPE"].split(",") if p.strip()]
+              scope.update(stryker=patterns, pit=patterns, stryker4s=patterns, pit_tests=sorted({".".join(p.split(".")[:2]) + ".*" for p in patterns}))
+              print(f"Mutating MUTATION_SCOPE: {', '.join(patterns)}")
+          elif not c["base"]:
+              print("::notice::No base commit and no MUTATION_SCOPE: nothing to mutate.")
+          else:
+              files = sorted(p for p, lines in c["files"].items() if lines and not TEST.search(p) and not TOOLING.search(p))
+              for p in files:
+                  if p.endswith(JS):
+                      scope["stryker"].append(glob_escape(p))
+                  elif p.endswith(".scala"):
+                      scope["stryker4s"].append(glob_escape(p))
+                  elif p.endswith((".java", ".kt")):
+                      m = re.search(r"^\s*package\s+([\w.]+)", open(p, encoding="utf-8", errors="replace").read(), re.M)
+                      pkg = m.group(1) if m else ""
+                      stem = os.path.splitext(os.path.basename(p))[0]
+                      scope["pit"].append(f"{pkg}.{stem}*" if pkg else f"{stem}*")
+                      scope["pit_tests"].append(".".join(pkg.split(".")[:2]) + ".*" if pkg else "*")
+              scope["pit_tests"] = sorted(set(scope["pit_tests"]))
+              print(f"Changed main sources: {len(scope['stryker'])} JavaScript/TypeScript, {len(scope['pit'])} Java/Kotlin, {len(scope['stryker4s'])} Scala")
+          json.dump(scope, open(os.path.join(tmp, "mutation-scope.json"), "w"))
+          EOF
+      - id: s2_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s2_0.conclusion == 'success' }}
+        name: Mutation testing · TE-5 · Run mutation testing
+        run: |
+          cat > "$RUNNER_TEMP/pitest.gradle" <<'EOF'
+          import info.solidsoft.gradle.pitest.PitestPlugin
+
+          initscript {
+            repositories { gradlePluginPortal() }
+            dependencies { classpath 'info.solidsoft.gradle.pitest:gradle-pitest-plugin:1.19.0' }
+          }
+          allprojects {
+            pluginManager.withPlugin('java') {
+              apply plugin: PitestPlugin
+              pitest {
+                junit5PluginVersion = '1.2.3'
+                outputFormats = ['XML']
+                timestampedReports = false
+                failWhenNoMutations = false
+                targetClasses = System.getenv('PIT_TARGETS').split(',').collect { it.trim() }
+                targetTests = System.getenv('PIT_TESTS').split(',').collect { it.trim() }
+              }
+            }
+          }
+          EOF
+          PIT_TARGETS=$(python3 -c 'import json, os; print(",".join(json.load(open(os.environ["RUNNER_TEMP"] + "/mutation-scope.json"))["pit"]))')
+          PIT_TESTS=$(python3 -c 'import json, os; print(",".join(json.load(open(os.environ["RUNNER_TEMP"] + "/mutation-scope.json"))["pit_tests"]))')
+          if [ -z "$PIT_TARGETS" ]; then echo "::notice::No changed Java or Kotlin class to mutate."; exit 0; fi
+          touch "$RUNNER_TEMP/mutation-ran"
+          export PIT_TARGETS PIT_TESTS
+          ./gradlew --no-daemon --init-script "$RUNNER_TEMP/pitest.gradle" pitest
+      - id: s2_2
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s2_1.conclusion == 'success' }}
+        name: Mutation testing · TE-5 · Block below a mutation score of 70%
+        env:
+          REPORTS: "**/build/reports/pitest/mutations.xml"
+          FORMAT: pit
+        run: |
+          python3 -I - <<'EOF'
+          import glob, json, os
+          import xml.etree.ElementTree as ET
+
+          if not os.path.exists(os.path.join(os.environ["RUNNER_TEMP"], "mutation-ran")):
+              print("Nothing was mutated.")
+              raise SystemExit(0)
+          reports = sorted(glob.glob(os.environ["REPORTS"], recursive=True), key=os.path.getmtime)
+          detected = valid = 0
+          if os.environ["FORMAT"] == "stryker":
+              for report in reports[-1:]:  # the newest run
+                  for f in json.load(open(report))["files"].values():
+                      for m in f["mutants"]:
+                          if m["status"] in ("Killed", "Timeout"):
+                              detected += 1
+                          if m["status"] not in ("CompileError", "RuntimeError", "Ignored", "Pending"):
+                              valid += 1
+          else:  # PIT mutations.xml, one per module
+              for report in reports:
+                  for m in ET.parse(report).getroot().iter("mutation"):
+                      if m.get("status") != "NON_VIABLE":
+                          valid += 1
+                          detected += m.get("detected") == "true"
+          if not reports:
+              print(f"::error::No mutation results found ({os.environ['REPORTS']}).")
+              raise SystemExit(1)
+          if not valid:  # the changed code has nothing to mutate (only types, an interface)
+              print("::notice::No mutants in the changed code.")
+              raise SystemExit(0)
+          score = 100 * detected / valid
+          print(f"Mutation score {score:.1f}% ({detected} of {valid} mutants detected); target 70%")
+          if score < 70:
+              print(f"::error::Mutation score {score:.1f}% is below the target of 70%.")
+              raise SystemExit(1)
+          EOF

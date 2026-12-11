@@ -5,7 +5,7 @@
 **Official test suite**: 100% (4,462 / 4,462 assertions in `draft2019-09` and `draft2020-12`, including
 `optional/format`, `optional/bignum.json` and `optional/ecmascript-regex.json`). 168 assertions are excluded:
 `vocabulary.json`, `infinite-loop-detection.json` and the rest of `optional/`. The suite is pinned to
-`TEST_SUITE_REF` in `.github/workflows/build.yml`.
+`TEST_SUITE_REF` in `.github/workflows/ci.yml`.
 
 **Custom tests**: 1,465 (100% passing); see the README's Test Coverage section and the per-file list in `CLAUDE.md`.
 

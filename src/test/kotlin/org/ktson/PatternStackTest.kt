@@ -13,6 +13,8 @@ import kotlinx.serialization.json.buildJsonObject
  */
 class PatternStackTest :
     DescribeSpec({
+        tags(RequirementTags.ERRORS_WITHOUT_TRACES)
+
         // Long enough to overflow any realistic thread stack in the regex engine.
         val long = "a".repeat(1_000_000)
 

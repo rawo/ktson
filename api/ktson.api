@@ -1,0 +1,424 @@
+public final class org/ktson/BasicOutput : org/ktson/ValidationOutput {
+	public static final field Companion Lorg/ktson/BasicOutput$Companion;
+	public fun <init> (ZLjava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (ZLjava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/util/List;
+	public final fun copy (ZLjava/lang/String;Ljava/lang/String;Ljava/util/List;)Lorg/ktson/BasicOutput;
+	public static synthetic fun copy$default (Lorg/ktson/BasicOutput;ZLjava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lorg/ktson/BasicOutput;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getErrors ()Ljava/util/List;
+	public final fun getInstanceLocation ()Ljava/lang/String;
+	public final fun getKeywordLocation ()Ljava/lang/String;
+	public fun getValid ()Z
+	public fun hashCode ()I
+	public fun toJson ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class org/ktson/BasicOutput$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lorg/ktson/BasicOutput$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lorg/ktson/BasicOutput;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lorg/ktson/BasicOutput;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class org/ktson/BasicOutput$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class org/ktson/BasicUnit {
+	public static final field Companion Lorg/ktson/BasicUnit$Companion;
+	public fun <init> (ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun copy (ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lorg/ktson/BasicUnit;
+	public static synthetic fun copy$default (Lorg/ktson/BasicUnit;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lorg/ktson/BasicUnit;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAbsoluteKeywordLocation ()Ljava/lang/String;
+	public final fun getError ()Ljava/lang/String;
+	public final fun getInstanceLocation ()Ljava/lang/String;
+	public final fun getKeywordLocation ()Ljava/lang/String;
+	public final fun getValid ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class org/ktson/BasicUnit$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lorg/ktson/BasicUnit$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lorg/ktson/BasicUnit;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lorg/ktson/BasicUnit;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class org/ktson/BasicUnit$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class org/ktson/DetailedOutput : org/ktson/ValidationOutput {
+	public static final field Companion Lorg/ktson/DetailedOutput$Companion;
+	public fun <init> (ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)V
+	public synthetic fun <init> (ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/util/List;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun copy (ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)Lorg/ktson/DetailedOutput;
+	public static synthetic fun copy$default (Lorg/ktson/DetailedOutput;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lorg/ktson/DetailedOutput;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAbsoluteKeywordLocation ()Ljava/lang/String;
+	public final fun getError ()Ljava/lang/String;
+	public final fun getErrors ()Ljava/util/List;
+	public final fun getInstanceLocation ()Ljava/lang/String;
+	public final fun getKeywordLocation ()Ljava/lang/String;
+	public fun getValid ()Z
+	public fun hashCode ()I
+	public fun toJson ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class org/ktson/DetailedOutput$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lorg/ktson/DetailedOutput$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lorg/ktson/DetailedOutput;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lorg/ktson/DetailedOutput;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class org/ktson/DetailedOutput$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class org/ktson/FlagOutput : org/ktson/ValidationOutput {
+	public static final field Companion Lorg/ktson/FlagOutput$Companion;
+	public fun <init> (Z)V
+	public final fun component1 ()Z
+	public final fun copy (Z)Lorg/ktson/FlagOutput;
+	public static synthetic fun copy$default (Lorg/ktson/FlagOutput;ZILjava/lang/Object;)Lorg/ktson/FlagOutput;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getValid ()Z
+	public fun hashCode ()I
+	public fun toJson ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class org/ktson/FlagOutput$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lorg/ktson/FlagOutput$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lorg/ktson/FlagOutput;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lorg/ktson/FlagOutput;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class org/ktson/FlagOutput$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class org/ktson/JsonPointer {
+	public static final field INSTANCE Lorg/ktson/JsonPointer;
+	public static final fun encodeToken (Ljava/lang/String;)Ljava/lang/String;
+	public static final fun resolve (Lkotlinx/serialization/json/JsonElement;Ljava/lang/String;)Lkotlinx/serialization/json/JsonElement;
+}
+
+public final class org/ktson/JsonSchema {
+	public static final field Companion Lorg/ktson/JsonSchema$Companion;
+	public fun <init> (Lkotlinx/serialization/json/JsonElement;)V
+	public fun <init> (Lkotlinx/serialization/json/JsonElement;Lorg/ktson/SchemaVersion;)V
+	public fun <init> (Lkotlinx/serialization/json/JsonElement;Lorg/ktson/SchemaVersion;Ljava/lang/String;)V
+	public synthetic fun <init> (Lkotlinx/serialization/json/JsonElement;Lorg/ktson/SchemaVersion;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun absoluteBaseUri ()Ljava/lang/String;
+	public final fun component1 ()Lkotlinx/serialization/json/JsonElement;
+	public final fun component2 ()Lorg/ktson/SchemaVersion;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Lkotlinx/serialization/json/JsonElement;Lorg/ktson/SchemaVersion;Ljava/lang/String;)Lorg/ktson/JsonSchema;
+	public static synthetic fun copy$default (Lorg/ktson/JsonSchema;Lkotlinx/serialization/json/JsonElement;Lorg/ktson/SchemaVersion;Ljava/lang/String;ILjava/lang/Object;)Lorg/ktson/JsonSchema;
+	public fun equals (Ljava/lang/Object;)Z
+	public static final fun extractId (Lkotlinx/serialization/json/JsonElement;)Ljava/lang/String;
+	public static final fun fromElement (Lkotlinx/serialization/json/JsonElement;)Lorg/ktson/JsonSchema;
+	public static final fun fromElement (Lkotlinx/serialization/json/JsonElement;Lorg/ktson/SchemaVersion;)Lorg/ktson/JsonSchema;
+	public static final fun fromElement (Lkotlinx/serialization/json/JsonElement;Lorg/ktson/SchemaVersion;Ljava/lang/String;)Lorg/ktson/JsonSchema;
+	public static final fun fromString (Ljava/lang/String;)Lorg/ktson/JsonSchema;
+	public static final fun fromString (Ljava/lang/String;Lorg/ktson/SchemaVersion;)Lorg/ktson/JsonSchema;
+	public static final fun fromString (Ljava/lang/String;Lorg/ktson/SchemaVersion;Ljava/lang/String;)Lorg/ktson/JsonSchema;
+	public final fun getBaseUri ()Ljava/lang/String;
+	public final fun getDetectedVersion ()Lorg/ktson/SchemaVersion;
+	public final fun getEffectiveBaseUri ()Ljava/lang/String;
+	public final fun getEffectiveVersion ()Lorg/ktson/SchemaVersion;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getSchema ()Lkotlinx/serialization/json/JsonElement;
+	public final fun getSchemaUri ()Ljava/lang/String;
+	public final fun getVersion ()Lorg/ktson/SchemaVersion;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/ktson/JsonSchema$Companion {
+	public final fun extractId (Lkotlinx/serialization/json/JsonElement;)Ljava/lang/String;
+	public final fun fromElement (Lkotlinx/serialization/json/JsonElement;)Lorg/ktson/JsonSchema;
+	public final fun fromElement (Lkotlinx/serialization/json/JsonElement;Lorg/ktson/SchemaVersion;)Lorg/ktson/JsonSchema;
+	public final fun fromElement (Lkotlinx/serialization/json/JsonElement;Lorg/ktson/SchemaVersion;Ljava/lang/String;)Lorg/ktson/JsonSchema;
+	public static synthetic fun fromElement$default (Lorg/ktson/JsonSchema$Companion;Lkotlinx/serialization/json/JsonElement;Lorg/ktson/SchemaVersion;Ljava/lang/String;ILjava/lang/Object;)Lorg/ktson/JsonSchema;
+	public final fun fromString (Ljava/lang/String;)Lorg/ktson/JsonSchema;
+	public final fun fromString (Ljava/lang/String;Lorg/ktson/SchemaVersion;)Lorg/ktson/JsonSchema;
+	public final fun fromString (Ljava/lang/String;Lorg/ktson/SchemaVersion;Ljava/lang/String;)Lorg/ktson/JsonSchema;
+	public static synthetic fun fromString$default (Lorg/ktson/JsonSchema$Companion;Ljava/lang/String;Lorg/ktson/SchemaVersion;Ljava/lang/String;ILjava/lang/Object;)Lorg/ktson/JsonSchema;
+}
+
+public final class org/ktson/JsonValidator {
+	public static final field Companion Lorg/ktson/JsonValidator$Companion;
+	public fun <init> ()V
+	public fun <init> (Z)V
+	public fun <init> (ZZ)V
+	public fun <init> (ZZI)V
+	public fun <init> (ZZILkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (ZZILkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun validate (Ljava/lang/String;Ljava/lang/String;)Lorg/ktson/ValidationResult;
+	public final fun validate (Ljava/lang/String;Ljava/lang/String;Lorg/ktson/SchemaVersion;)Lorg/ktson/ValidationResult;
+	public final fun validate (Lkotlinx/serialization/json/JsonElement;Lorg/ktson/JsonSchema;)Lorg/ktson/ValidationResult;
+	public final fun validate (Lkotlinx/serialization/json/JsonElement;Lorg/ktson/JsonSchema;Lorg/ktson/OutputFormat;)Lorg/ktson/ValidationOutput;
+	public static synthetic fun validate$default (Lorg/ktson/JsonValidator;Ljava/lang/String;Ljava/lang/String;Lorg/ktson/SchemaVersion;ILjava/lang/Object;)Lorg/ktson/ValidationResult;
+	public final fun validateSchema (Lorg/ktson/JsonSchema;)Lorg/ktson/ValidationResult;
+}
+
+public final class org/ktson/JsonValidator$Companion {
+}
+
+public abstract class org/ktson/OutputFormat {
+}
+
+public final class org/ktson/OutputFormat$Basic : org/ktson/OutputFormat {
+	public static final field INSTANCE Lorg/ktson/OutputFormat$Basic;
+	public fun equals (Ljava/lang/Object;)Z
+	public synthetic fun from$org_ktson_ktson (Lorg/ktson/ValidationResult;)Lorg/ktson/ValidationOutput;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/ktson/OutputFormat$Detailed : org/ktson/OutputFormat {
+	public static final field INSTANCE Lorg/ktson/OutputFormat$Detailed;
+	public fun equals (Ljava/lang/Object;)Z
+	public synthetic fun from$org_ktson_ktson (Lorg/ktson/ValidationResult;)Lorg/ktson/ValidationOutput;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/ktson/OutputFormat$Flag : org/ktson/OutputFormat {
+	public static final field INSTANCE Lorg/ktson/OutputFormat$Flag;
+	public fun equals (Ljava/lang/Object;)Z
+	public synthetic fun from$org_ktson_ktson (Lorg/ktson/ValidationResult;)Lorg/ktson/ValidationOutput;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/ktson/SchemaKeywords {
+	public static final field ADDITIONAL_ITEMS Ljava/lang/String;
+	public static final field ADDITIONAL_PROPERTIES Ljava/lang/String;
+	public static final field ALL_OF Ljava/lang/String;
+	public static final field ANCHOR Ljava/lang/String;
+	public static final field ANY_OF Ljava/lang/String;
+	public static final field CONST Ljava/lang/String;
+	public static final field CONTAINS Ljava/lang/String;
+	public static final field DEFAULT Ljava/lang/String;
+	public static final field DEFINITIONS Ljava/lang/String;
+	public static final field DEFS Ljava/lang/String;
+	public static final field DEPENDENT_REQUIRED Ljava/lang/String;
+	public static final field DEPENDENT_SCHEMAS Ljava/lang/String;
+	public static final field DYNAMIC_ANCHOR Ljava/lang/String;
+	public static final field DYNAMIC_REF Ljava/lang/String;
+	public static final field ELSE Ljava/lang/String;
+	public static final field ENUM Ljava/lang/String;
+	public static final field EXAMPLES Ljava/lang/String;
+	public static final field EXCLUSIVE_MAXIMUM Ljava/lang/String;
+	public static final field EXCLUSIVE_MINIMUM Ljava/lang/String;
+	public static final field FORMAT Ljava/lang/String;
+	public static final field FORMAT_DATE Ljava/lang/String;
+	public static final field FORMAT_DATE_TIME Ljava/lang/String;
+	public static final field FORMAT_DURATION Ljava/lang/String;
+	public static final field FORMAT_EMAIL Ljava/lang/String;
+	public static final field FORMAT_HOSTNAME Ljava/lang/String;
+	public static final field FORMAT_IDN_EMAIL Ljava/lang/String;
+	public static final field FORMAT_IDN_HOSTNAME Ljava/lang/String;
+	public static final field FORMAT_IPV4 Ljava/lang/String;
+	public static final field FORMAT_IPV6 Ljava/lang/String;
+	public static final field FORMAT_IRI Ljava/lang/String;
+	public static final field FORMAT_IRI_REFERENCE Ljava/lang/String;
+	public static final field FORMAT_JSON_POINTER Ljava/lang/String;
+	public static final field FORMAT_REGEX Ljava/lang/String;
+	public static final field FORMAT_RELATIVE_JSON_POINTER Ljava/lang/String;
+	public static final field FORMAT_TIME Ljava/lang/String;
+	public static final field FORMAT_URI Ljava/lang/String;
+	public static final field FORMAT_URI_REFERENCE Ljava/lang/String;
+	public static final field FORMAT_URI_TEMPLATE Ljava/lang/String;
+	public static final field FORMAT_UUID Ljava/lang/String;
+	public static final field ID Ljava/lang/String;
+	public static final field IF Ljava/lang/String;
+	public static final field INSTANCE Lorg/ktson/SchemaKeywords;
+	public static final field ITEMS Ljava/lang/String;
+	public static final field MAXIMUM Ljava/lang/String;
+	public static final field MAX_CONTAINS Ljava/lang/String;
+	public static final field MAX_ITEMS Ljava/lang/String;
+	public static final field MAX_LENGTH Ljava/lang/String;
+	public static final field MAX_PROPERTIES Ljava/lang/String;
+	public static final field MINIMUM Ljava/lang/String;
+	public static final field MIN_CONTAINS Ljava/lang/String;
+	public static final field MIN_ITEMS Ljava/lang/String;
+	public static final field MIN_LENGTH Ljava/lang/String;
+	public static final field MIN_PROPERTIES Ljava/lang/String;
+	public static final field MULTIPLE_OF Ljava/lang/String;
+	public static final field NOT Ljava/lang/String;
+	public static final field ONE_OF Ljava/lang/String;
+	public static final field PATTERN Ljava/lang/String;
+	public static final field PATTERN_PROPERTIES Ljava/lang/String;
+	public static final field PREFIX_ITEMS Ljava/lang/String;
+	public static final field PROPERTIES Ljava/lang/String;
+	public static final field PROPERTY_NAMES Ljava/lang/String;
+	public static final field RECURSIVE_ANCHOR Ljava/lang/String;
+	public static final field RECURSIVE_REF Ljava/lang/String;
+	public static final field REF Ljava/lang/String;
+	public static final field REQUIRED Ljava/lang/String;
+	public static final field SCHEMA Ljava/lang/String;
+	public static final field SCHEMA_FALSE Ljava/lang/String;
+	public static final field THEN Ljava/lang/String;
+	public static final field TYPE Ljava/lang/String;
+	public static final field TYPE_ARRAY Ljava/lang/String;
+	public static final field TYPE_BOOLEAN Ljava/lang/String;
+	public static final field TYPE_INTEGER Ljava/lang/String;
+	public static final field TYPE_NULL Ljava/lang/String;
+	public static final field TYPE_NUMBER Ljava/lang/String;
+	public static final field TYPE_OBJECT Ljava/lang/String;
+	public static final field TYPE_STRING Ljava/lang/String;
+	public static final field TYPE_UNKNOWN Ljava/lang/String;
+	public static final field UNEVALUATED_ITEMS Ljava/lang/String;
+	public static final field UNEVALUATED_PROPERTIES Ljava/lang/String;
+	public static final field UNIQUE_ITEMS Ljava/lang/String;
+	public final fun getVALID_TYPES ()Ljava/util/Set;
+}
+
+public final class org/ktson/SchemaVersion : java/lang/Enum {
+	public static final field Companion Lorg/ktson/SchemaVersion$Companion;
+	public static final field DRAFT_2019_09 Lorg/ktson/SchemaVersion;
+	public static final field DRAFT_2020_12 Lorg/ktson/SchemaVersion;
+	public static final fun fromUri (Ljava/lang/String;)Lorg/ktson/SchemaVersion;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getMetaSchemaUri ()Ljava/lang/String;
+	public final fun getUri ()Ljava/lang/String;
+	public static fun valueOf (Ljava/lang/String;)Lorg/ktson/SchemaVersion;
+	public static fun values ()[Lorg/ktson/SchemaVersion;
+}
+
+public final class org/ktson/SchemaVersion$Companion {
+	public final fun fromUri (Ljava/lang/String;)Lorg/ktson/SchemaVersion;
+}
+
+public final class org/ktson/UriResolver {
+	public static final field INSTANCE Lorg/ktson/UriResolver;
+	public static final fun extractFragment (Ljava/lang/String;)Ljava/lang/String;
+	public static final fun isAbsoluteUri (Ljava/lang/String;)Z
+	public static final fun normalizeUri (Ljava/lang/String;)Ljava/lang/String;
+	public static final fun normalizeUri (Ljava/lang/String;Z)Ljava/lang/String;
+	public static synthetic fun normalizeUri$default (Ljava/lang/String;ZILjava/lang/Object;)Ljava/lang/String;
+	public static final fun parseUri (Ljava/lang/String;)Lorg/ktson/UriResolver$UriComponents;
+	public static final fun removeFragment (Ljava/lang/String;)Ljava/lang/String;
+	public static final fun resolveUri (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+}
+
+public final class org/ktson/UriResolver$UriComponents {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lorg/ktson/UriResolver$UriComponents;
+	public static synthetic fun copy$default (Lorg/ktson/UriResolver$UriComponents;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lorg/ktson/UriResolver$UriComponents;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAuthority ()Ljava/lang/String;
+	public final fun getFragment ()Ljava/lang/String;
+	public final fun getPath ()Ljava/lang/String;
+	public final fun getQuery ()Ljava/lang/String;
+	public final fun getScheme ()Ljava/lang/String;
+	public final fun getWithoutFragment ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isAbsolute ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/ktson/ValidationError {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/util/List;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)Lorg/ktson/ValidationError;
+	public static synthetic fun copy$default (Lorg/ktson/ValidationError;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lorg/ktson/ValidationError;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAbsoluteKeywordLocation ()Ljava/lang/String;
+	public final fun getCauses ()Ljava/util/List;
+	public final fun getInstanceLocation ()Ljava/lang/String;
+	public final fun getKeyword ()Ljava/lang/String;
+	public final fun getMessage ()Ljava/lang/String;
+	public final fun getPath ()Ljava/lang/String;
+	public final fun getSchemaPath ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class org/ktson/ValidationOutput {
+	public abstract fun getValid ()Z
+	public abstract fun toJson ()Ljava/lang/String;
+}
+
+public final class org/ktson/ValidationOutputs {
+	public static final fun toOutput (Lorg/ktson/ValidationResult;Lorg/ktson/OutputFormat;)Lorg/ktson/ValidationOutput;
+}
+
+public abstract class org/ktson/ValidationResult {
+	public final fun getErrors ()Ljava/util/List;
+	public final fun isInvalid ()Z
+	public final fun isValid ()Z
+}
+
+public final class org/ktson/ValidationResult$Invalid : org/ktson/ValidationResult {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lorg/ktson/ValidationResult$Invalid;
+	public static synthetic fun copy$default (Lorg/ktson/ValidationResult$Invalid;Ljava/util/List;ILjava/lang/Object;)Lorg/ktson/ValidationResult$Invalid;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValidationErrors ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/ktson/ValidationResult$Valid : org/ktson/ValidationResult {
+	public static final field INSTANCE Lorg/ktson/ValidationResult$Valid;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
