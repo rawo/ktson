@@ -7,7 +7,7 @@
 `vocabulary.json`, `infinite-loop-detection.json` and the rest of `optional/`. The suite is pinned to
 `TEST_SUITE_REF` in `.github/workflows/ci.yml`.
 
-**Custom tests**: 1,465 (100% passing); see the README's Test Coverage section and the per-file list in `CLAUDE.md`.
+**Custom tests**: 1,479 (100% passing); see the README's Test Coverage section and the per-file list in `CLAUDE.md`.
 
 ## What's Implemented ✅
 
@@ -40,6 +40,7 @@
 - Pluggable `schemaLoader: ((String) -> JsonElement?)?` receiving absolute URIs
 - Per-validator `SchemaStore`: one load per URI under concurrency, loaders may re-enter the validator, load cycles
   across threads are broken
+- A loaded document's `$id` resolves later in the same validation when the loader cannot provide that URI (#66)
 
 ### Formats
 - 19 formats: email, idn-email, uri, uri-reference, uri-template, iri, iri-reference, date, time, date-time,

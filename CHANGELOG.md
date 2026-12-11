@@ -28,6 +28,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `{"$defs":{"i":{"$id":"http://example.com/item.json#","type":"integer"}},"$ref":"http://example.com/item.json"}`
   rejected every instance with "Could not resolve reference", with or without the `#` in the `$ref`. Every `$id` now
   gives its resource a URI without the fragment (#110).
+- **Breaking verdict change:** a reference to the `$id` of a document loaded earlier in the same validation now
+  resolves to that document when `schemaLoader` cannot provide the URI itself. A loaded document's `$id` was its base
+  only while the hop into it lasted, so with `https://retrieval.example/schema` declaring
+  `"$id":"https://canonical.example/schema"`, `{"allOf":[{"$ref":"https://retrieval.example/schema"},{"$ref":"https://canonical.example/schema"}]}`
+  asked the loader for the canonical URI, got nothing and rejected every instance. The loader is still asked first and
+  wins when it provides the URI; a URI two loaded documents claim resolves to neither; the association lasts one
+  validation and covers only documents loaded before the URI is first looked up, so the URI resolves the same way for
+  every item of an array (#66).
 
 ### Changed
 - **Breaking API change:** the usage examples (`Example.kt`: a top-level `main()` and `example1BasicValidation` …
