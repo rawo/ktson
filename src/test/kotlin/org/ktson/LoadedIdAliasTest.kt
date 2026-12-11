@@ -77,6 +77,22 @@ class LoadedIdAliasTest :
                     validator(documents = documents).validate(parse("1"), schema(retrieval, canonical)).isValid shouldBe true
                 }
 
+                it("resolves a URI the same way for every item, once the validation has looked it up") {
+                    // Item 0 looks the canonical URI up before the document is loaded: it stays unresolved for item 1.
+                    val items = JsonSchema.fromString(
+                        """{"items":{"oneOf":[{"${'$'}ref":"$canonical"},{"${'$'}ref":"$retrieval"}]}}""",
+                        version,
+                    )
+                    validator(documents = integerAtRetrieval).validate(parse("[1,1]"), items).isValid shouldBe true
+                    // The same holds for a conflict found after the URI was resolved: the first answer stays.
+                    val documents = integerAtRetrieval + ("https://other.example/schema" to """{"@id":"$canonical","type":"string"}""")
+                    val conflictLater = JsonSchema.fromString(
+                        """{"items":{"allOf":[{"${'$'}ref":"$retrieval"},{"${'$'}ref":"$canonical"},{"anyOf":[{"${'$'}ref":"https://other.example/schema"},true]}]}}""",
+                        version,
+                    )
+                    validator(documents = documents).validate(parse("[1,1]"), conflictLater).isValid shouldBe true
+                }
+
                 it("aliases only what the validation has loaded so far, and never across validations") {
                     val requested = mutableListOf<String>()
                     val validator = validator(requested, integerAtRetrieval)

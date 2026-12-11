@@ -572,7 +572,7 @@ assuming a regression — but pin 1.0.0 if you need the old verdicts.
 
 ### Test Coverage
 
-- **Custom Tests**: 1477 tests (100% passing)
+- **Custom Tests**: 1479 tests (100% passing)
   - Draft 2019-09: 47 tests
   - Draft 2020-12: 54 tests
   - Edge cases & thread safety: 39 tests
@@ -592,7 +592,7 @@ assuming a regression — but pin 1.0.0 if you need the old verdicts.
   - Absolute keyword locations: 53 tests
   - Reference resolution (percent-encoding, base URIs, `$id` registration, reference resources, `$id` with an empty fragment): 54 tests
   - A loaded document shared by several retrieval URIs: 4 tests
-  - The `$id` of a document loaded earlier in a validation (loader first, conflicting claims, per validation): 12 tests
+  - The `$id` of a document loaded earlier in a validation (loader first, conflicting claims, one answer per URI, per validation): 14 tests
   - Reference lookups once per validation (anchors, `$id`s, loaded documents, unloadable remote URIs, URI parsing): 10 tests
   - Keyword-named properties (`$id`, `$anchor`, `$dynamicAnchor`): 15 tests
   - `unevaluated*` across schema resources (URI-based `$ref`s, inline `$id` subschemas and their dynamic scope, relative `$id` inside a hop): 24 tests

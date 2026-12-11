@@ -204,7 +204,7 @@ validate()
 - **BoundedCacheTest.kt** - 4 tests for `BoundedCache` (compute once, null not cached, size bound, concurrent bound)
 - **ReferenceResolutionTest.kt** - 54 tests for percent-decoded `$ref` fragments, `JsonSchema.baseUri` resolution and stable `$id` registration; an `$id` ending in an empty fragment names the same resource (#110)
 - **ReferenceLookupCostTest.kt** - 10 tests: anchor, `$id` and loaded-document references applied to 100 items walk a 2,000-definition schema once; equal anchor names in different resources stay apart (#92); `schemaLoader` is asked once per validation for a URI it cannot provide (#108); a URI-based `$ref` parses its URIs once per validation, not once per item (#114)
-- **LoadedIdAliasTest.kt** - 12 tests: the `$id` of a document loaded earlier in a validation resolves when `schemaLoader` cannot provide it; the loader stays authoritative, a URI two documents claim resolves to neither, nothing carries over between validations (#66)
+- **LoadedIdAliasTest.kt** - 14 tests: the `$id` of a document loaded earlier in a validation resolves when `schemaLoader` cannot provide it; the loader stays authoritative, a URI two documents claim resolves to neither, a URI keeps its first answer for every item, nothing carries over between validations (#66)
 - **SharedDocumentBaseTest.kt** - 4 tests: a relative `$id` in one parsed document loaded under two URIs resolves in each retrieval context, in either order (#91)
 - **KeywordNamedPropertyTest.kt** - 15 tests: properties named `$id`/`$anchor`/`$dynamicAnchor` neither throw nor hide anchors
 - **UnevaluatedAcrossResourcesTest.kt** - 24 tests: `unevaluated*` sees what subschemas behind URI-based `$ref`s evaluated, and evaluates the branches of an inline `$id` subschema in its own resource and dynamic scope; a relative `$id` inside a URI-based hop resolves against the hop's base in the collectors too (#90, #98, #105)
@@ -412,7 +412,8 @@ Release notes are generated from the commit log, so commits must follow Conventi
   #114); inside it, call those rather than `UriResolver` directly, so a reference applied to every item parses once
 - A loaded document's canonical URI (its `$id` resolved against the retrieval URI) is remembered per validation in
   `ReferenceResolver` (`canonicalUris`) and used only after the store fails to load that URI, so `schemaLoader` stays
-  authoritative; a URI two documents claim maps to null. Never move it to `SchemaStore`: verdicts would depend on what
+  authoritative; a URI two documents claim maps to null, and a URI already looked up (in `unloadable`) gets no alias
+  later, so identical items never get different verdicts. Never move it to `SchemaStore`: verdicts would depend on what
   earlier validations loaded (#66)
 - An absolute URI the store could not load is remembered per validation in `ReferenceResolver` (`unloadable`), so
   the loader is asked once per validation, not once per use (#108); `SchemaStore` still caches no miss, so the next

@@ -225,7 +225,8 @@ internal class ReferenceResolver(private val store: SchemaStore) {
      * reference to one finds the document after its hop has ended (#66). Used only when the store cannot load that URI
      * itself, so schemaLoader stays authoritative and a loaded document never shadows a URI it provides. A URI two
      * documents claim maps to null: neither is trusted with it. Per validation, so a verdict never depends on what an
-     * earlier validation loaded.
+     * earlier validation loaded. A URI already looked up keeps its answer: an alias found or a conflict noticed later
+     * would give identical items different verdicts.
      */
     private val canonicalUris = HashMap<String, ResolvedReference?>()
 
@@ -363,7 +364,8 @@ internal class ReferenceResolver(private val store: SchemaStore) {
         val id = (document as? JsonObject)?.stringKeyword(SchemaKeywords.ID)
         val canonical = id?.let { resolved(retrievalUri, it)?.substringBefore('#') }?.takeIf { absolute(it) }
         val reference = ResolvedReference(document, document, canonical ?: retrievalUri.takeIf { absolute(it) })
-        if (canonical != null && canonical != retrievalUri) {
+        // A URI the store failed to load has been looked up: its alias, or the lack of one, is settled.
+        if (canonical != null && canonical != retrievalUri && canonical !in unloadable) {
             if (!canonicalUris.containsKey(canonical)) {
                 canonicalUris[canonical] = reference
             } else if (canonicalUris[canonical]?.resource !== document) {

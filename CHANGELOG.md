@@ -34,7 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `"$id":"https://canonical.example/schema"`, `{"allOf":[{"$ref":"https://retrieval.example/schema"},{"$ref":"https://canonical.example/schema"}]}`
   asked the loader for the canonical URI, got nothing and rejected every instance. The loader is still asked first and
   wins when it provides the URI; a URI two loaded documents claim resolves to neither; the association lasts one
-  validation and covers only documents loaded before the reference (#66).
+  validation and covers only documents loaded before the URI is first looked up, so the URI resolves the same way for
+  every item of an array (#66).
 
 ### Changed
 - **Breaking API change:** the usage examples (`Example.kt`: a top-level `main()` and `example1BasicValidation` …
