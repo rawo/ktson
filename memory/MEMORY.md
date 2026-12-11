@@ -10,7 +10,7 @@ of them in the same commit as every change (test counts, fixed issues, features,
 - Kotlin 2.4.0, Java 21, Gradle 9.1.0, kotlinx-serialization-json, Kotest
 - Official JSON Schema Test Suite: 4,462 assertions run, 100% passing (168 excluded), pinned by `TEST_SUITE_REF`
   in `.github/workflows/ci.yml`
-- Custom tests: 1,465 (100% passing); the full `./gradlew test` run is 5,935 tests
+- Custom tests: 1,477 (100% passing); the full `./gradlew test` run is 5,947 tests
 - `kotlinx-coroutines-core`/`-test` are test-only dependencies; the API is synchronous
 
 ## Architecture
@@ -127,6 +127,10 @@ of them in the same commit as every change (test counts, fixed issues, features,
   URI lives only in `SchemaVersion.uri`; the dead `isRoot` of `findDynamicAnchorInResource` is gone. Kept on purpose:
   `UriResolver`'s test-only helpers stay public (documented API, `parseUri` changed in 4.0.0), and the unused
   `SchemaKeywords.VALID_TYPES` stays (a harmless public constant; removing it breaks callers for nothing).
+- **#66 (2026-12-11): DONE** (breaking verdict change). A loaded document's canonical `$id` is remembered per validation
+  (`ReferenceResolver.canonicalUris`) and used only when `schemaLoader` cannot load that URI (user chose the fallback
+  over aliasing before the loader, so a fetched document never shadows a URI the loader serves). Conflicting claims
+  resolve to neither; a reference before the load still fails (processing order, as the spec allows).
 - **#22 (removing this file): closed as irrelevant.** This file is kept and maintained.
 - **#24: DONE (2026-11-03).** `docs/IMPLEMENTATION_STATUS.md` and `docs/FEATURES.md` describe the current state and
   are updated with every change.
