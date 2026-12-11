@@ -12,6 +12,8 @@ import java.lang.management.ManagementFactory
  */
 class IpLengthTest :
     DescribeSpec({
+        tags(RequirementTags.OVERSIZED_INPUT)
+
         val validator = JsonValidator(formatAssertion = true)
         fun isValid(value: String, format: String) = validator.validate(JsonPrimitive(value), JsonSchema.fromString("""{"format":"$format"}""")).isValid
 

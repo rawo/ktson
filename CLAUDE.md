@@ -49,6 +49,9 @@ KtSON is a JSON Schema validator for Kotlin with comprehensive support for JSON 
 
 # Auto-format code with ktlint
 ./gradlew ktlintFormat
+
+# Rewrite the public API dump (api/ktson.api) after a public API change
+./gradlew updateKotlinAbi
 ```
 
 ## Architecture
@@ -212,6 +215,7 @@ validate()
 - **OutputTestFilesTest.kt** - 4 tests for the runner's file discovery (missing, empty or fully skipped `content/` must fail)
 - **OfficialTestSuiteRunner.kt** - Runs official JSON Schema Test Suite (draft2019-09 + draft2020-12), including `optional/format`, `optional/bignum.json` and `optional/ecmascript-regex.json`
 - **PerformanceTest.kt** - 9 performance tests, including three numeric benchmarks (excluded from default test run)
+- **RequirementTags.kt** - not a test: the Kotest tags (OL-1, IN-1, CF-2, TE-1, CC-2) that specs carry; `ci.yml` runs each tag and fails when no test with it ran (see `PIPELINES.md`)
 
 The official suite is **not vendored** - it must be cloned as a sibling of this project:
 
@@ -221,7 +225,7 @@ git clone https://github.com/json-schema-org/JSON-Schema-Test-Suite.git ../JSON-
 
 Without it, `OfficialTestSuiteRunner` prints a warning and passes locally, but **fails** when `CI` is set.
 
-CI fetches the suite pinned to a SHA - `TEST_SUITE_REF` in `.github/workflows/build.yml` - so upstream additions cannot turn a build red on their own. Bump that SHA periodically; keep the local clone near it (`git -C ../JSON-Schema-Test-Suite fetch && git checkout <ref>`) or local and CI results will diverge.
+CI fetches the suite pinned to a SHA - `TEST_SUITE_REF` in `.github/workflows/ci.yml` - so upstream additions cannot turn a build red on their own. Bump that SHA periodically; keep the local clone near it (`git -C ../JSON-Schema-Test-Suite fetch && git checkout <ref>`) or local and CI results will diverge. `nightly.yml` builds against the suite's latest `main` every night, so a failing upstream addition shows up there first.
 
 Skipped in the official suite: `vocabulary.json`, `infinite-loop-detection.json`, and `optional/` apart from `optional/format`, `optional/bignum.json` and `optional/ecmascript-regex.json`. Format tests run separately against a validator with `formatAssertion = true` (format is annotation-only by default in 2020-12, so the shared validator cannot run them). At the pinned SHA that leaves 168 of 4,630 assertions excluded in the two draft directories; the 4,462 that run pass 100%.
 
@@ -290,7 +294,7 @@ for both drafts. Decimal validation costs more than approximate `Double` arithme
 Use the `/release` skill (`.claude/skills/release/`), which follows these steps. Bump `version` in `build.gradle.kts` (and the README/CLAUDE.md version references, CHANGELOG section),
 commit, then push a tag `v<version>`. `.github/workflows/release.yml` then:
 1. `check` - fails unless the tag is on master and equals `v` + the `build.gradle.kts` version
-2. `build` - calls `build.yml` (the same build as CI: tests, official suite at `TEST_SUITE_REF`, ktlint)
+2. `build` - calls `ci.yml` (the same build and checks as CI on master: tests, official suite at `TEST_SUITE_REF`, ktlint, coverage and mutation gates)
 3. `release` - creates the GitHub release with generated notes and attaches the JAR and sources JAR
 
 Only tags matching `v*` trigger it. KtSON is not published to Maven Central (out of scope for now).
@@ -311,6 +315,9 @@ Release notes are generated from the commit log, so commits must follow Conventi
   (`feat(errors)!: ...`) or a `BREAKING CHANGE: ...` footer in the body. Either one moves the
   commit into a **Breaking Changes** section, whatever its type, and the footer text is included.
   Verdict changes in a validator count as breaking even when the API is untouched.
+- A pull request that removes or changes a declaration in `api/ktson.api` fails `pr.yml` ("Public API compatibility")
+  unless one of its commits is marked breaking and it changes `CHANGELOG.md`. The version is not bumped in the PR;
+  `/release` picks the major version from the breaking commits.
 
 ### Code Style
 - Use ktlint with IntelliJ IDEA default Kotlin conventions
@@ -321,6 +328,9 @@ Release notes are generated from the commit log, so commits must follow Conventi
 - Keep public API Java-friendly: `@JvmStatic` on companion/object functions, `@JvmOverloads` on
   functions and constructors with default arguments. Cover new public calls in
   `src/test/java/org/ktson/JavaApiUsage.java` (run by `JavaApiUsageTest`)
+- The public API is dumped to `api/ktson.api` (Kotlin ABI validation, `abiValidation()` in `build.gradle.kts`;
+  `internal` declarations are left out). `checkKotlinAbi` runs in `check`, so a public API change must run
+  `./gradlew updateKotlinAbi` and commit the dump in the same commit
 - Keep `src/main` native-image friendly: no reflection (`Class.forName`, `::class.java`, kotlin-reflect,
   reified `serializer<T>()` lookups), no runtime resources (`getResource`, `src/main/resources`), no
   `ServiceLoader` or dynamic proxies. The README's "Native images" section promises this

@@ -12,6 +12,8 @@ import java.lang.management.ManagementFactory
  */
 class IdnLabelLengthTest :
     DescribeSpec({
+        tags(RequirementTags.OVERSIZED_INPUT)
+
         val validator = JsonValidator()
         fun isValid(value: String, format: String = "idn-hostname") = validator.validate(JsonPrimitive(value), JsonSchema.fromString("""{"format":"$format"}""")).isValid
 

@@ -13,6 +13,8 @@ import kotlin.system.measureTimeMillis
  */
 class RegexFormatScanTest :
     DescribeSpec({
+        tags(RequirementTags.OVERSIZED_INPUT)
+
         val validator = JsonValidator()
         val schema = JsonSchema.fromString("""{"format":"regex"}""")
         fun isValid(pattern: String) = validator.validate(JsonPrimitive(pattern), schema).isValid

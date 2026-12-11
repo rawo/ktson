@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class EdgeCaseAndThreadSafetyTest :
     DescribeSpec({
+        tags(RequirementTags.CONCURRENCY)
 
     describe("Edge Cases: Empty and Null Values") {
         val validator = JsonValidator()

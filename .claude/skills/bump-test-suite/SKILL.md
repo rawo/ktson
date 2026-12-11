@@ -1,19 +1,19 @@
 ---
 name: bump-test-suite
-description: Bump the pinned JSON-Schema-Test-Suite SHA (TEST_SUITE_REF in .github/workflows/build.yml), sync the local ../JSON-Schema-Test-Suite clone, run the official suite and update the assertion counts in CLAUDE.md and README.md. Use when asked to bump, update or refresh the official test suite, its pin or its SHA.
+description: Bump the pinned JSON-Schema-Test-Suite SHA (TEST_SUITE_REF in .github/workflows/ci.yml), sync the local ../JSON-Schema-Test-Suite clone, run the official suite and update the assertion counts in CLAUDE.md and README.md. Use when asked to bump, update or refresh the official test suite, its pin or its SHA.
 disable-model-invocation: true
 ---
 
 # Bump the official JSON Schema Test Suite
 
-CI checks out the suite at the SHA in `TEST_SUITE_REF` (`.github/workflows/build.yml`), and
+CI checks out the suite at the SHA in `TEST_SUITE_REF` (`.github/workflows/ci.yml`), and
 `OfficialTestSuiteRunner` reads it from `../JSON-Schema-Test-Suite`. The local clone must sit at
 the same SHA as CI, or local and CI results diverge.
 
 ## 1. Record the current state
 
 ```bash
-grep -n TEST_SUITE_REF .github/workflows/build.yml
+grep -n TEST_SUITE_REF .github/workflows/ci.yml
 git -C ../JSON-Schema-Test-Suite rev-parse HEAD
 python3 .claude/skills/bump-test-suite/scripts/count_assertions.py   # baseline counts
 ```
@@ -65,7 +65,7 @@ addition. Let the user choose.
 
 When everything passes:
 
-1. In `.github/workflows/build.yml`, set `TEST_SUITE_REF` to the full 40-character SHA and update
+1. In `.github/workflows/ci.yml`, set `TEST_SUITE_REF` to the full 40-character SHA and update
    the trailing comment to `# main @ <commit date, YYYY-MM-DD>`.
 2. Recount: `python3 .claude/skills/bump-test-suite/scripts/count_assertions.py`.
    If the skip list in `OfficialTestSuiteRunner.kt` changed, update `excluded()` in the script first.

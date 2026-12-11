@@ -9,6 +9,7 @@ import kotlinx.serialization.json.*
 
 class DepthLimitTest :
     FunSpec({
+        tags(RequirementTags.OVERSIZED_INPUT)
 
     test("deeply nested objects should respect depth limit") {
         val validator = JsonValidator(maxValidationDepth = 5)

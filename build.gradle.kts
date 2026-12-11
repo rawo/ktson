@@ -74,6 +74,11 @@ tasks.register<Test>("performanceTest") {
 
 kotlin {
     jvmToolchain(21)
+
+    // The public API is dumped to api/ktson.api (updateKotlinAbi) and checked against it on every build; pr.yml
+    // requires a breaking-change commit for any line a pull request removes from the dump.
+    @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
+    abiValidation()
 }
 
 // A sources JAR next to the main one, attached to GitHub releases (and included when publishing locally).

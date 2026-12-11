@@ -43,10 +43,10 @@ jobs:
           fi
           echo "Tag ${{ github.ref_name }} matches version $VERSION"
 
-  # The same build as CI on master: tests, the official suite at the pinned SHA, and ktlint.
+  # The same build and checks as CI on master: tests, the official suite at the pinned SHA, ktlint, coverage and mutation gates.
   build:
     needs: check
-    uses: ./.github/workflows/build.yml
+    uses: ./.github/workflows/ci.yml
     with:
       upload-jar: true
 

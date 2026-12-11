@@ -13,6 +13,8 @@ import kotlinx.serialization.json.JsonPrimitive
  */
 class SchemaMetadataTest :
     DescribeSpec({
+        tags(RequirementTags.MALFORMED_INPUT)
+
         fun locations(errors: List<ValidationError>): List<String> = errors.flatMap { listOf(it.instanceLocation) + locations(it.causes) }
 
         listOf("\$id" to """{"${'$'}id":{}}""", "\$schema" to """{"${'$'}schema":[]}""", "\$id" to """{"${'$'}id":5}""").forEach { (keyword, text) ->

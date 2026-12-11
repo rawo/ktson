@@ -58,7 +58,8 @@ Then check the test catches the bug: revert or mutate the fix's key line and wat
 
 ```bash
 ./gradlew ktlintFormat
-CI=true ./gradlew test ktlintCheck --rerun-tasks
+./gradlew updateKotlinAbi   # only when the public API changed; commit api/ktson.api with the fix
+CI=true ./gradlew test ktlintCheck checkKotlinAbi --rerun-tasks
 ```
 
 `CI=true` makes the official suite mandatory. `--rerun-tasks` matters because Gradle does not see the sibling suite

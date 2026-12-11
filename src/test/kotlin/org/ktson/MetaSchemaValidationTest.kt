@@ -14,6 +14,8 @@ import kotlinx.serialization.json.buildJsonObject
  */
 class MetaSchemaValidationTest :
     DescribeSpec({
+        tags(RequirementTags.MALFORMED_INPUT)
+
         val validator = JsonValidator()
 
         fun check(schemaJson: String, version: SchemaVersion = SchemaVersion.DRAFT_2020_12) = validator.validateSchema(JsonSchema.fromString(schemaJson, version))

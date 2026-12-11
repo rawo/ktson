@@ -1,0 +1,391 @@
+# Nightly checks · Test
+
+name: Nightly checks
+on:
+  schedule:
+    - cron: 0 2 * * *
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  latestTestSuite:
+    name: Latest official test suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - id: s0_0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Unlike ci.yml, which pins TEST_SUITE_REF, this run takes the suite's latest main, so an upstream addition
+      # KtSON fails shows up here first. When it does, fix the validator or keep the pin and bump it later
+      # (/bump-test-suite).
+      - id: suite
+        name: Checkout the latest JSON Schema Test Suite
+        run: |
+          SUITE_DIR="${{ github.workspace }}/../JSON-Schema-Test-Suite"
+          git clone -q --depth 1 https://github.com/json-schema-org/JSON-Schema-Test-Suite.git "$SUITE_DIR"
+          SHA=$(git -C "$SUITE_DIR" rev-parse HEAD)
+          echo "JSON Schema Test Suite: main @ \`$SHA\` ($(git -C "$SUITE_DIR" log -1 --format=%cs))" >> "$GITHUB_STEP_SUMMARY"
+      - id: s0_1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - id: s1_0
+        name: Build and test against the latest suite
+        run: ./gradlew --no-daemon build
+  currencyDrift:
+    name: Currency and drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - id: s0_0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: s0_1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - id: setup
+        run: ./gradlew --no-daemon testClasses
+      # Run secret scanning over the full history
+      - id: s1_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Gitleaks (full history) · SC-1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          path: .gitleaks-history
+          persist-credentials: false
+      - id: s1_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s1_0.conclusion == 'success' }}
+        name: Gitleaks (full history) · SC-1 · Install Gitleaks
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+      - id: s1_2
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s1_1.conclusion == 'success' }}
+        name: Gitleaks (full history) · SC-1 · Scan
+        run: |
+          status=0
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose .gitleaks-history || status=$?
+          rm -rf .gitleaks-history
+          exit "$status"
+      # Re-scan existing dependencies for newly published vulnerabilities and components reaching end of life
+      # Check that automated dependency updates are configured and report dependencies that exceed the allowed lag
+      # Compare runtime and framework versions with the latest long-term-support release and report those behind it
+      - id: s2_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: CycloneDX SBOM · SC-2, DC-1, DC-2, DC-4
+        run: |
+          src=${SBOM_SRC:-.}
+          out="$GITHUB_WORKSPACE/${SBOM_OUT:-sbom}"
+          fail() { if [ -n "${SBOM_OPTIONAL:-}" ]; then echo "::warning::Could not build the SBOM of $src."; exit 0; fi; exit 1; }
+          mkdir -p "$out"
+          cat > "$RUNNER_TEMP/cyclonedx.gradle" <<'EOF'
+          import org.cyclonedx.gradle.CyclonedxDirectTask
+          import org.cyclonedx.gradle.CyclonedxPlugin
+
+          initscript {
+            repositories { gradlePluginPortal() }
+            dependencies { classpath 'org.cyclonedx.bom:org.cyclonedx.bom.gradle.plugin:3.6.1' }
+          }
+          rootProject {
+            apply plugin: CyclonedxPlugin
+            // Only what the library ships: build tooling (ktlint, the Kotlin compiler) is not part of the product.
+            tasks.withType(CyclonedxDirectTask).configureEach { includeConfigs = ['runtimeClasspath'] }
+          }
+          EOF
+          (cd "$src" && ./gradlew --no-daemon --init-script "$RUNNER_TEMP/cyclonedx.gradle" cyclonedxBom && cp build/reports/cyclonedx/bom.json "$out/app.cdx.json") || fail
+      - id: s2_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s2_0.conclusion == 'success' }}
+        name: CycloneDX SBOM · SC-2, DC-1, DC-2, DC-4 · Check the SBOM lists components
+        run: |
+          python3 - <<'EOF'
+          import glob, json
+
+          files = glob.glob("sbom/*.cdx.json")
+          count = sum(len(json.load(open(f)).get("components", [])) for f in files)
+          if not count:
+              print("::error::The build produced no SBOM components (sbom/*.cdx.json).")
+              raise SystemExit(1)
+          print(f"{len(files)} SBOM file(s), {count} component(s)")
+          EOF
+      - id: s2_2
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s2_1.conclusion == 'success' }}
+        name: CycloneDX SBOM · SC-2, DC-1, DC-2, DC-4 · Upload the SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ github.job }}
+          path: sbom/
+          if-no-files-found: error
+      # Re-scan existing dependencies for newly published vulnerabilities and components reaching end of life
+      - id: s3_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: OSV-Scanner · SC-2, DC-1
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/osv-scanner" https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64
+          echo "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+      - id: s3_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s3_0.conclusion == 'success' }}
+        name: OSV-Scanner · SC-2, DC-1 · Scan the SBOM
+        run: |
+          args=()
+          for f in sbom/*.cdx.json; do args+=(--lockfile "$f"); done
+          status=0
+          "$RUNNER_TEMP/osv-scanner" scan source --format json "${args[@]}" > osv.json || status=$?
+          if [ "$status" -gt 1 ]; then echo "::error::OSV-Scanner failed (exit $status)"; exit "$status"; fi
+      - id: s3_2
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s3_1.conclusion == 'success' }}
+        name: OSV-Scanner · SC-2, DC-1 · Block on critical vulnerabilities and malicious packages
+        run: |
+          python3 - <<'EOF'
+          import json
+
+          found, bad = 0, []
+          for res in json.load(open("osv.json")).get("results", []):
+              for p in res.get("packages", []):
+                  pkg = p["package"]
+                  for g in p.get("groups", []):
+                      found += 1
+                      try:
+                          score = float(g.get("max_severity") or 0)
+                      except ValueError:
+                          score = 0
+                      malicious = any(i.startswith("MAL-") for i in g.get("ids", []))
+                      if score >= 9 or malicious:
+                          why = "malicious package" if malicious else f"CVSS {score}"
+                          bad.append(f'{pkg["name"]} {pkg["version"]}: {", ".join(g["ids"])} ({why})')
+          for b in bad:
+              print(f"::error::{b}")
+          print(f"{found} vulnerability group(s), {len(bad)} critical or malicious")
+          raise SystemExit(1 if bad else 0)
+          EOF
+      # Re-scan existing dependencies for newly published vulnerabilities and components reaching end of life
+      - id: s4_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: End-of-life check (endoflife.date) · SC-2, DC-1
+        env:
+          RUNTIME: java
+        run: |
+          python3 - <<'EOF'
+          import glob, json, os, re, subprocess, urllib.parse, urllib.request
+
+          API = "https://endoflife.date/api/v1"
+
+          def get(path):
+              with urllib.request.urlopen(API + path, timeout=60) as r:
+                  return json.load(r)
+
+          products = {urllib.parse.unquote(i["identifier"]): i["product"]["name"] for i in get("/identifiers/purl")["result"]}
+          found = set()
+          if os.environ["RUNTIME"] == "node":
+              v = subprocess.run(["node", "-p", "process.versions.node"], capture_output=True, text=True, check=True).stdout.strip()
+              found.add(("nodejs", v, "Node.js runtime"))
+          else:
+              out = subprocess.run(["java", "-XshowSettings:properties", "-version"], capture_output=True, text=True).stderr
+              v = re.search(r"java\.specification\.version = (\S+)", out).group(1)
+              found.add(("eclipse-temurin", v.removeprefix("1."), "Java runtime"))
+          for f in glob.glob("sbom/*.cdx.json"):
+              for c in json.load(open(f)).get("components", []):
+                  base, _, version = (c.get("purl") or "").split("?")[0].rpartition("@")
+                  product = products.get(urllib.parse.unquote(base))
+                  if product and version:
+                      found.add((product, version, c.get("name", base)))
+
+          releases, bad = {}, []
+          for product, version, what in sorted(found):
+              if product not in releases:
+                  releases[product] = get(f"/products/{product}")["result"]["releases"]
+              cycles = [r for r in releases[product] if version == r["name"] or version.startswith(r["name"] + ".")]
+              if not cycles:
+                  continue
+              cycle = max(cycles, key=lambda r: len(r["name"]))
+              if cycle["isEol"]:
+                  bad.append(f'{what} {version} is past end of life ({product} {cycle["name"]}, since {cycle["eolFrom"]})')
+          for b in bad:
+              print(f"::error::{b}")
+          print(f"{len(found)} component(s) with a release calendar, {len(bad)} past end of life")
+          raise SystemExit(1 if bad else 0)
+          EOF
+      # Check that automated dependency updates are configured and report dependencies that exceed the allowed lag
+      - id: s5_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Dependency lag (deps.dev) · DC-2
+        run: |
+          cat > "$RUNNER_TEMP/gate_policy.py" <<'EOF'
+          """Findings in new or changed code fail the gate. A whole-codebase or configuration shortfall is a warning on
+          pull_request and merge_group events and an error on push and schedule (and any other event)."""
+          import os
+
+          BLOCKING = os.environ.get("GITHUB_EVENT_NAME") not in ("pull_request", "merge_group")
+
+
+          def shortfall(message, where=""):
+              """Reports a shortfall at the event's level; returns True when it blocks."""
+              print(f"::{'error' if BLOCKING else 'warning'}{' ' + where if where else ''}::{message}")
+              return BLOCKING
+          EOF
+      - id: s5_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s5_0.conclusion == 'success' }}
+        name: Dependency lag (deps.dev) · DC-2 · Check dependency update automation and dependency lag
+        env:
+          SYSTEM: maven
+          LAG_MONTHS: "3"
+        run: |
+          python3 -I - <<'EOF'
+          import datetime, glob, json, os, re, subprocess, sys, urllib.error, urllib.parse, urllib.request
+
+          sys.path.insert(0, os.environ["RUNNER_TEMP"])
+          from gate_policy import shortfall
+
+          system, lag = os.environ["SYSTEM"], float(os.environ["LAG_MONTHS"])
+          files = subprocess.run(["git", "ls-files", "-z"], capture_output=True, check=True).stdout.decode().split("\0")
+          bots = [p for p in files if re.fullmatch(r"(\.github/|\.gitlab/)?(renovate\.json5?|\.renovaterc(\.json5?)?)|\.github/dependabot\.ya?ml", p)]
+          failed = []
+          if not bots and not (os.path.exists("package.json") and "renovate" in json.load(open("package.json"))):
+              failed.append("No automated dependency updates: add a Renovate (renovate.json) or Dependabot (.github/dependabot.yml) configuration.")
+
+          # Direct dependencies, by name.
+          direct = set()
+          for p in files:
+              base = os.path.basename(p)
+              if not (base in ("package.json", "pom.xml") or base.endswith((".gradle", ".gradle.kts", ".toml", ".sbt"))) or "node_modules/" in p or not os.path.isfile(p):
+                  continue
+              text = open(p, encoding="utf-8", errors="replace").read()
+              if base == "package.json":
+                  pkg = json.loads(text)
+                  direct |= {d for k in ("dependencies", "devDependencies", "optionalDependencies") for d in (pkg.get(k) or {})}
+              elif base == "pom.xml":
+                  direct |= {f"{g}:{a}" for g, a in re.findall(r"<dependency>\s*<groupId>\s*([\w.-]+)\s*</groupId>\s*<artifactId>\s*([\w.-]+)\s*</artifactId>", text)}
+              elif base.endswith((".gradle", ".gradle.kts", ".toml")):
+                  direct |= {f"{g}:{a}" for g, a in re.findall(r'["\']([\w.-]+):([\w.-]+)(?::[^"\']*)?["\']', text)}
+              elif base.endswith(".sbt"):
+                  direct |= {f"{g}:{a}" for g, a in re.findall(r'"([\w.-]+)"\s*%{1,3}\s*"([\w.-]+)"', text)}
+
+          # Installed versions, from the SBOM.
+          installed = {}
+          for f in glob.glob("sbom/*.cdx.json"):
+              for c in json.load(open(f)).get("components", []):
+                  m = re.match(r"pkg:(npm|maven)/(.+)@([^?#]+)", urllib.parse.unquote(c.get("purl") or ""))
+                  if m:
+                      name = m.group(2) if m.group(1) == "npm" else m.group(2).replace("/", ":")
+                      plain = re.sub(r"_(2\.1[0-3]|3)$", "", name)
+                      if name in direct or plain in direct:
+                          installed.setdefault(name, set()).add(m.group(3))
+
+          def published(name):
+              url = f"https://api.deps.dev/v3/systems/{system}/packages/{urllib.parse.quote(name, safe='')}"
+              try:
+                  with urllib.request.urlopen(url, timeout=60) as r:
+                      versions = json.load(r)["versions"]
+              except urllib.error.HTTPError as e:
+                  if e.code == 404:
+                      return None
+                  raise
+              return {v["versionKey"]["version"]: v for v in versions}
+
+          when = lambda v: datetime.datetime.fromisoformat(v["publishedAt"].replace("Z", "+00:00"))
+          behind, checked = [], 0
+          for name in sorted(installed):
+              versions = published(name)
+              latest = next((v for v in (versions or {}).values() if v.get("isDefault")), None)
+              if not latest or "publishedAt" not in latest:
+                  continue
+              for version in sorted(installed[name]):
+                  current = versions.get(version)
+                  if not current or "publishedAt" not in current:
+                      continue
+                  checked += 1
+                  months = (when(latest) - when(current)).days / 30.44
+                  if months > lag:
+                      behind.append(f"{name} {version} is {months:.0f} months behind {latest['versionKey']['version']} (allowed: {lag:g})")
+          blocking = [m for m in failed + behind if shortfall(m)]
+          print(f"{checked} direct dependency version(s) checked, {len(behind)} beyond the allowed lag of {lag:g} months")
+          raise SystemExit(1 if blocking else 0)
+          EOF
+      # Compare runtime and framework versions with the latest long-term-support release and report those behind it
+      - id: s6_0
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        name: Long-term-support lag (endoflife.date) · DC-4
+        run: |
+          cat > "$RUNNER_TEMP/gate_policy.py" <<'EOF'
+          """Findings in new or changed code fail the gate. A whole-codebase or configuration shortfall is a warning on
+          pull_request and merge_group events and an error on push and schedule (and any other event)."""
+          import os
+
+          BLOCKING = os.environ.get("GITHUB_EVENT_NAME") not in ("pull_request", "merge_group")
+
+
+          def shortfall(message, where=""):
+              """Reports a shortfall at the event's level; returns True when it blocks."""
+              print(f"::{'error' if BLOCKING else 'warning'}{' ' + where if where else ''}::{message}")
+              return BLOCKING
+          EOF
+      - id: s6_1
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' && steps.s6_0.conclusion == 'success' }}
+        name: Long-term-support lag (endoflife.date) · DC-4 · Compare runtime and framework versions with the latest long-term-support release
+        env:
+          RUNTIME: java
+        run: |
+          python3 -I - <<'EOF'
+          import datetime, glob, json, os, re, subprocess, sys, urllib.parse, urllib.request
+
+          sys.path.insert(0, os.environ["RUNNER_TEMP"])
+          from gate_policy import shortfall
+
+          API = "https://endoflife.date/api/v1"
+
+          def get(path):
+              with urllib.request.urlopen(API + path, timeout=60) as r:
+                  return json.load(r)
+
+          products = {urllib.parse.unquote(i["identifier"]): i["product"]["name"] for i in get("/identifiers/purl")["result"]}
+          found = set()
+          if os.environ["RUNTIME"] == "node":
+              v = subprocess.run(["node", "-p", "process.versions.node"], capture_output=True, text=True, check=True).stdout.strip()
+              found.add(("nodejs", v, "Node.js runtime"))
+          else:
+              out = subprocess.run(["java", "-XshowSettings:properties", "-version"], capture_output=True, text=True).stderr
+              found.add(("eclipse-temurin", re.search(r"java\.specification\.version = (\S+)", out).group(1).removeprefix("1."), "Java runtime"))
+          for f in glob.glob("sbom/*.cdx.json"):
+              for c in json.load(open(f)).get("components", []):
+                  base, _, version = (c.get("purl") or "").split("?")[0].rpartition("@")
+                  product = products.get(urllib.parse.unquote(base))
+                  if product and version:
+                      found.add((product, version, c.get("name", base)))
+
+          today = datetime.date.today()
+          releases, behind, late = {}, [], []
+          for product, version, what in sorted(found):
+              if product not in releases:
+                  releases[product] = get(f"/products/{product}")["result"]["releases"]
+              out = [r for r in releases[product] if r.get("releaseDate") and r["releaseDate"] <= today.isoformat()]
+              cycles = [r for r in out if version == r["name"] or version.startswith(r["name"] + ".")]
+              if not cycles:
+                  continue
+              used = max(cycles, key=lambda r: len(r["name"]))
+              lts = [r for r in out if r.get("isLts") and (r.get("ltsFrom") or r["releaseDate"]) <= today.isoformat()]
+              newest = max(lts or out, key=lambda r: r["releaseDate"])
+              if used["releaseDate"] >= newest["releaseDate"]:
+                  continue
+              since = datetime.date.fromisoformat(newest.get("ltsFrom") or newest["releaseDate"])
+              months = (today - since).days / 30.44
+              msg = f'{what} {version} ({product} {used["name"]}) is behind {"LTS " if lts else ""}{newest["name"]}, available for {months:.0f} months'
+              (late if months > 12 else behind).append(msg)
+          for m in behind:
+              print(f"::warning::{m}")
+          blocking = [m for m in late if shortfall(f"{m} (more than 12)")]
+          print(f"{len(found)} runtime(s) and framework(s) with a release calendar, {len(behind) + len(late)} behind, {len(late)} for more than 12 months")
+          raise SystemExit(1 if blocking else 0)
+          EOF

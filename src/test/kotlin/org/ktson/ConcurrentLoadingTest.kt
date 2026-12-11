@@ -17,6 +17,8 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class ConcurrentLoadingTest :
     DescribeSpec({
+        tags(RequirementTags.CONCURRENCY)
+
         describe("concurrent remote loading") {
             it("calls schemaLoader once for a URI needed by many threads at the same time") {
                 val loads = AtomicInteger()

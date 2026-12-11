@@ -27,6 +27,7 @@ Most of the code refactoring were performed by AI agent with supervision and cod
   - [Large datasets and streams](#large-datasets-and-streams)
   - [Native images](#native-images)
 - [Available Scripts](#available-scripts)
+  - [Releases](#releases)
 - [Project Scope](#project-scope)
   - [Supported JSON Schema Versions](#supported-json-schema-versions)
   - [Feature Completeness](#feature-completeness)
@@ -392,7 +393,18 @@ tested in CI yet; reports of problems are welcome.
 
 # Auto-format code with ktlint
 ./gradlew ktlintFormat
+
+# Rewrite the public API dump (api/ktson.api) after a public API change
+./gradlew updateKotlinAbi
 ```
+
+### Releases
+
+Releases are cut from `master` by pushing a tag `v<version>` that matches `version` in `build.gradle.kts`
+(the `/release` skill prepares the version bump, CHANGELOG section and tag). `.github/workflows/release.yml`
+then checks the tag, runs the same build and checks as CI (`ci.yml`) and publishes a GitHub release with
+notes generated from the Conventional Commits since the last release and the JAR and sources JAR attached.
+KtSON is not published to Maven Central.
 
 ## Project Scope
 
