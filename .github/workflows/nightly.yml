@@ -92,13 +92,18 @@ jobs:
           fail() { if [ -n "${SBOM_OPTIONAL:-}" ]; then echo "::warning::Could not build the SBOM of $src."; exit 0; fi; exit 1; }
           mkdir -p "$out"
           cat > "$RUNNER_TEMP/cyclonedx.gradle" <<'EOF'
+          import org.cyclonedx.gradle.CyclonedxDirectTask
           import org.cyclonedx.gradle.CyclonedxPlugin
 
           initscript {
             repositories { gradlePluginPortal() }
             dependencies { classpath 'org.cyclonedx.bom:org.cyclonedx.bom.gradle.plugin:3.6.1' }
           }
-          rootProject { apply plugin: CyclonedxPlugin }
+          rootProject {
+            apply plugin: CyclonedxPlugin
+            // Only what the library ships: build tooling (ktlint, the Kotlin compiler) is not part of the product.
+            tasks.withType(CyclonedxDirectTask).configureEach { includeConfigs = ['runtimeClasspath'] }
+          }
           EOF
           (cd "$src" && ./gradlew --no-daemon --init-script "$RUNNER_TEMP/cyclonedx.gradle" cyclonedxBom && cp build/reports/cyclonedx/bom.json "$out/app.cdx.json") || fail
       - id: s2_1

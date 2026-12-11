@@ -1473,6 +1473,11 @@ jobs:
           for path in sorted(changed["files"]):
               if not path.endswith(tuple(os.environ["SOURCES"].split(","))):
                   continue
+              # Main code only, as for coupling: test sources (src/test, src/it, ...) are not held to the maximum.
+              parts = path.split("/")
+              source_set = parts[parts.index("src") + 1] if "src" in parts[:-1] else "main"
+              if source_set != "main" and (source_set == "it" or "test" in source_set.lower()):
+                  continue
               n = count(path)
               if n <= limits["MAX_FILE_LINES"]:
                   continue
@@ -1962,7 +1967,7 @@ jobs:
               if not classes:
                   continue
               cmd = ["jdeps", "-summary", "--ignore-missing-deps", "--multi-release", "base", "--class-path", os.pathsep.join(data["classpath"]), *classes]
-              used = {line.split(" -> ")[1].strip() for line in subprocess.run(cmd, capture_output=True, text=True).stdout.splitlines() if " -> " in line}
+              used = {os.path.basename(line.split(" -> ")[1].strip()) for line in subprocess.run(cmd, capture_output=True, text=True).stdout.splitlines() if " -> " in line}
               for d in data["declared"]:
                   jars = [j for j in d["files"] if j.endswith(".jar") and not j.startswith(repo)]
                   with_classes = [j for j in jars if any(n.endswith(".class") for n in zipfile.ZipFile(j).namelist())]
@@ -2259,13 +2264,18 @@ jobs:
           fail() { if [ -n "${SBOM_OPTIONAL:-}" ]; then echo "::warning::Could not build the SBOM of $src."; exit 0; fi; exit 1; }
           mkdir -p "$out"
           cat > "$RUNNER_TEMP/cyclonedx.gradle" <<'EOF'
+          import org.cyclonedx.gradle.CyclonedxDirectTask
           import org.cyclonedx.gradle.CyclonedxPlugin
 
           initscript {
             repositories { gradlePluginPortal() }
             dependencies { classpath 'org.cyclonedx.bom:org.cyclonedx.bom.gradle.plugin:3.6.1' }
           }
-          rootProject { apply plugin: CyclonedxPlugin }
+          rootProject {
+            apply plugin: CyclonedxPlugin
+            // Only what the library ships: build tooling (ktlint, the Kotlin compiler) is not part of the product.
+            tasks.withType(CyclonedxDirectTask).configureEach { includeConfigs = ['runtimeClasspath'] }
+          }
           EOF
           (cd "$src" && ./gradlew --no-daemon --init-script "$RUNNER_TEMP/cyclonedx.gradle" cyclonedxBom && cp build/reports/cyclonedx/bom.json "$out/app.cdx.json") || fail
       - id: s1_1

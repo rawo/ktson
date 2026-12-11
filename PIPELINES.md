@@ -26,6 +26,16 @@ major version bump in the same pull request, while KtSON bumps the version at re
 or changed, requires a commit marked breaking (`type!:` or a `BREAKING CHANGE:` footer) and a `CHANGELOG.md` entry.
 `checkKotlinAbi`, part of `check`, keeps the dump in step with the code.
 
+Adjustments to the generated checks, after the first run on a pull request:
+
+- The CycloneDX SBOM (pr.yml and nightly.yml) covers only `runtimeClasspath`, what the library ships. Covering every
+  configuration listed ktlint's own kotlin-stdlib 2.2.0 and failed the end-of-life check on build tooling.
+- "Unused code" compares jar file names: `jdeps -summary` prints full paths, so every declared jar it checked looked
+  unused (here `kotlin-stdlib`).
+- "File size and package coupling" holds main code to `MAX_FILE_LINES`, as it already did for coupling; test sources
+  (`src/test`, `src/it`, ...) are not. `JsonValidator.kt` (about 1,630 lines) is over the maximum, so a change that
+  makes it longer still fails.
+
 ## Branch protection
 
 In Settings > Branches, add a protection rule for your default branch and mark these checks as required:
