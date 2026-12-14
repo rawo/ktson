@@ -86,8 +86,8 @@ official test suite is not needed for this):
 ```bash
 git clone https://github.com/rawo/ktson.git
 cd ktson
-git checkout v4.0.0            # a release tag; master may contain unreleased changes
-./gradlew publishToMavenLocal  # installs org.ktson:ktson:4.0.0 into ~/.m2/repository
+git checkout v5.0.0            # a release tag; master may contain unreleased changes
+./gradlew publishToMavenLocal  # installs org.ktson:ktson:5.0.0 into ~/.m2/repository
 ```
 
 Then add `mavenLocal()` to your repositories and depend on that version.
@@ -101,7 +101,7 @@ repositories {
 }
 
 dependencies {
-    implementation("org.ktson:ktson:4.0.0")
+    implementation("org.ktson:ktson:5.0.0")
 }
 ```
 
@@ -114,7 +114,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'org.ktson:ktson:4.0.0'
+    implementation 'org.ktson:ktson:5.0.0'
 }
 ```
 
@@ -126,7 +126,7 @@ Maven reads `~/.m2/repository` by default, so no extra repository is needed:
 <dependency>
     <groupId>org.ktson</groupId>
     <artifactId>ktson</artifactId>
-    <version>4.0.0</version>
+    <version>5.0.0</version>
 </dependency>
 ```
 
@@ -459,6 +459,46 @@ See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) for detailed 
    - `absoluteKeywordLocation` is omitted when the schema has neither an absolute `$id` nor a base
      URI, as JSON Schema 2020-12 §12.3.3 allows.
 
+## Upgrading from 4.0.0
+
+5.0.0 fixes reference resolution, tidies the public API and updates kotlinx-serialization-json. Most code compiles
+unchanged, but some verdicts change, each toward the JSON Schema specification. [CHANGELOG.md](CHANGELOG.md) lists
+each change.
+
+**Dependencies.** `kotlinx-serialization-json`, an `api` dependency, is 1.13.0 (was 1.8.1), so your build gets 1.13.0
+and kotlin-stdlib 2.4.10. Since 1.12 its parser rejects JSON nested more than 400 levels deep: `JsonSchema.fromString()`
+and `validate(instanceJson, schemaJson)` throw a `SerializationException` for such text. Build deeper JSON as
+`JsonElement`s, or parse it with your own `Json { maxNestingDepth = ... }`, and validate the elements.
+
+**API changes.**
+- The usage examples are no longer in the library: `org.ktson.ExampleKt` (`main()`, `example1BasicValidation` …
+  `example7SchemaValidation`) is gone. Copy what you need from `src/test/kotlin/org/ktson/Example.kt`.
+- `JsonSchema.absoluteBaseUri()` is public: the base references resolve against. `effectiveBaseUri` is deprecated;
+  it is `$id ?: baseUri`, unresolved, so for a relative `$id` it is not that base.
+- Java callers can write `UriResolver.normalizeUri(uri)`; `UriResolver.INSTANCE...` still compiles.
+- Messages for `pattern`, `minLength`, `maxLength`, `format`, `patternProperties` and `propertyNames` quote the value
+  as JSON, as `const` and `enum` messages do. Code that matches message text may need updating.
+
+**`schemaLoader` may receive different URIs, and fewer calls.** A relative `$id` inside a URI-based `$ref` hop now
+resolves against the hop's base in the `unevaluated*` collectors too, so the loader no longer receives relative URIs
+such as `item.json` from them. A nested `$id` ending in `#` names its resource without the `#`. A URI the loader cannot
+provide is asked for once per validation, not once per use.
+
+**Verdict changes**, all in reference resolution:
+- A non-string `$id` (`5`, `{}`, `null`) no longer starts a schema resource, so `$ref`s below it resolve in the
+  enclosing resource instead of failing.
+- `unevaluatedProperties`/`unevaluatedItems` see what a subschema with a relative `$id` inside a URI-based `$ref` hop
+  evaluated.
+- A subschema whose `$id` ends in an empty fragment (`item.json#`) can be referenced with or without the `#`.
+- A reference to the `$id` of a document loaded earlier in the validation resolves to that document when
+  `schemaLoader` cannot provide the URI itself; the loader still wins when it can.
+
+**Faster.** Nested `unevaluated*` and `contains` are no longer exponential or quadratic in the nesting depth;
+`const`, `enum`, `uniqueItems` and `type` handle numbers with hundreds of thousands of digits in milliseconds; the
+`regex` format is linear for long literal runs; a URI-based `$ref` costs the same as a local one.
+
+Pin 4.0.0 if you need the old verdicts.
+
 ## Upgrading from 3.1.0
 
 4.0.0 brings `absoluteKeywordLocation` and many conformance fixes. Most code compiles unchanged, but verdicts
@@ -567,7 +607,7 @@ assuming a regression — but pin 1.0.0 if you need the old verdicts.
 
 ## Project Status
 
-**Version**: 4.0.0  
+**Version**: 5.0.0  
 **Status**: ✅ Stable
 
 ### Test Coverage

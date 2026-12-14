@@ -1,6 +1,6 @@
 # Implementation Status
 
-## Current State (4.0.0, 2026-11-04)
+## Current State (5.0.0, 2026-12-14)
 
 **Official test suite**: 100% (4,462 / 4,462 assertions in `draft2019-09` and `draft2020-12`, including
 `optional/format`, `optional/bignum.json` and `optional/ecmascript-regex.json`). 168 assertions are excluded:

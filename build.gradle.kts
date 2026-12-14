@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "org.ktson"
-version = "4.0.0"
+version = "5.0.0"
 
 repositories {
     mavenCentral()
