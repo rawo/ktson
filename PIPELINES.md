@@ -15,9 +15,15 @@ and "Mutation testing" jobs fetch the JSON Schema Test Suite at `TEST_SUITE_REF`
 which `OfficialTestSuiteRunner` requires when `CI` is set, and release.yml calls it through `workflow_call` with
 `upload-jar: true` to get the `ktson-jars` artifact.
 
-nightly.yml runs `./gradlew build` against the latest `main` of the JSON Schema Test Suite ("Latest official test
-suite"; the suite commit is in the run summary), so an upstream addition KtSON fails shows up before `TEST_SUITE_REF` is
-bumped. Its "Currency and drift" job scans history, the SBOM and versions. The generated load, soak and dynamic security
+nightly.yml runs `./gradlew build` against the newest JSON Schema Test Suite the runners can read ("Latest official
+test suite", `LATEST_SUITE_REF`; the suite commit is in the run summary), so an upstream addition KtSON fails shows up
+before `TEST_SUITE_REF` is bumped. Upstream `main` switched to a unified layout (`validation/tests`, per-case
+`compatibility`, no output-tests) after `245a45ab` (2026-11-03); until `OfficialTestSuiteRunner` is ported (#117) the job
+is pinned to that commit, and `LATEST_SUITE_REF` goes back to `main` afterwards. Its "Currency and drift" job scans
+history, the SBOM and versions. It runs Gradle on Java 25, the latest LTS, because its long-term-support check (DC-4)
+reads the build's runtime; the library still compiles for Java 21 (`jvmToolchain(21)`, with 21 installed alongside), so
+callers on 21 keep working. `.github/dependabot.yml` opens weekly update pull requests for Gradle dependencies and the
+pinned actions (DC-2). The generated load, soak and dynamic security
 jobs were removed: they need a running service at `TARGET_URL`, which a library does not have.
 
 The generated japicmp step (RU-3) was replaced: japicmp treats Kotlin `internal` declarations as public, and it wanted a

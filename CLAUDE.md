@@ -167,7 +167,7 @@ validate()
 - **FormatValidationTest.kt** - 418 tests covering all supported format validators
 - **UriResolverTest.kt** - 93 tests for RFC 3986 URI resolution, including every §5.4 example and empty path segments
 - **DepthLimitTest.kt** - 19 tests for `maxValidationDepth` protection
-- **DeepStructureTest.kt** - 8 tests: value comparison, schema checks and anchor/`$id` searches walk 10,000-level JSON iteratively (#31)
+- **DeepStructureTest.kt** - 10 tests: value comparison, schema checks and anchor/`$id` searches walk 10,000-level JSON iteratively (#31); JSON text deeper than 400 levels fails to parse with a `SerializationException`
 - **PatternStackTest.kt** - 4 tests: a `pattern` or `patternProperties` regex that overflows the engine's stack fails as "could not be checked" instead of throwing (#32)
 - **ErrorMessageTest.kt** - 33 tests for error content (instance path, keyword, keyword location, wording)
 - **MessagePreviewTest.kt** - 8 tests: `const`/`enum` messages quote values within a fixed budget; strings and member names are cut before escaping, at exactly the prefix of the full rendering (#48, #93)
@@ -226,7 +226,7 @@ git clone https://github.com/json-schema-org/JSON-Schema-Test-Suite.git ../JSON-
 
 Without it, `OfficialTestSuiteRunner` prints a warning and passes locally, but **fails** when `CI` is set.
 
-CI fetches the suite pinned to a SHA - `TEST_SUITE_REF` in `.github/workflows/ci.yml` - so upstream additions cannot turn a build red on their own. Bump that SHA periodically; keep the local clone near it (`git -C ../JSON-Schema-Test-Suite fetch && git checkout <ref>`) or local and CI results will diverge. `nightly.yml` builds against the suite's latest `main` every night, so a failing upstream addition shows up there first.
+CI fetches the suite pinned to a SHA - `TEST_SUITE_REF` in `.github/workflows/ci.yml` - so upstream additions cannot turn a build red on their own. Bump that SHA periodically; keep the local clone near it (`git -C ../JSON-Schema-Test-Suite fetch && git checkout <ref>`) or local and CI results will diverge. `nightly.yml` builds against the newest suite the runners can read every night (`LATEST_SUITE_REF`), so a failing upstream addition shows up there first. Upstream `main` now uses a unified layout the runners cannot read yet, so that ref and `TEST_SUITE_REF` cannot move past `245a45ab` until #117 ports them
 
 Skipped in the official suite: `vocabulary.json`, `infinite-loop-detection.json`, and `optional/` apart from `optional/format`, `optional/bignum.json` and `optional/ecmascript-regex.json`. Format tests run separately against a validator with `formatAssertion = true` (format is annotation-only by default in 2020-12, so the shared validator cannot run them). At the pinned SHA that leaves 168 of 4,630 assertions excluded in the two draft directories; the 4,462 that run pass 100%.
 
@@ -258,7 +258,9 @@ val validator = JsonValidator(
 schema (`{"properties":{"c":{"$ref":"#"}}}`) overflows around 700 levels, before the default limit. `validateInternal()`
 catches `StackOverflowError` and reports a `depth` error, so `validate()` never throws it. Comparisons, schema checks,
 anchor/`$id` searches and error-location walks are iterative and need no limit; `validateSchema()` runs on its own
-64 MB-stack thread.
+64 MB-stack thread. JSON text is parsed by kotlinx-serialization-json, which since 1.12 rejects more than 400 levels of
+nesting with a `SerializationException`: `JsonSchema.fromString()` and `validate(instanceJson, schemaJson)` throw it, and
+tests that need deeper JSON build it as `JsonElement`s.
 
 ### 2. Partial Support
 - IDNA validation (`hostname`, `idn-hostname`, `idn-email`) implements the hyphen rules, Punycode

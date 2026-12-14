@@ -1,0 +1,22 @@
+# Weekly update pull requests for the build and the workflows' pinned actions. Each one runs pr.yml and ci.yml like any
+# other pull request; a kotlinx-serialization-json bump reaches callers too (an `api` dependency), so it needs a
+# CHANGELOG entry before merging.
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]

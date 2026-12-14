@@ -20,16 +20,24 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Unlike ci.yml, which pins TEST_SUITE_REF, this run takes the suite's latest main, so an upstream addition
-      # KtSON fails shows up here first. When it does, fix the validator or keep the pin and bump it later
-      # (/bump-test-suite).
+      # Unlike ci.yml, which pins TEST_SUITE_REF, this run takes the newest suite KtSON's runners can read, so an
+      # upstream addition KtSON fails shows up here first. When it does, fix the validator or keep the pin and bump it
+      # later (/bump-test-suite).
+      # Upstream main switched to the unified layout (validation/tests, `compatibility`, no output-tests) right after
+      # 245a45ab (2026-11-03), and OfficialTestSuiteRunner still reads tests/draft*. Until it is ported (#117) this
+      # job uses that commit, the last one with the old layout; set LATEST_SUITE_REF back to main afterwards.
       - id: suite
         name: Checkout the latest JSON Schema Test Suite
+        env:
+          LATEST_SUITE_REF: 245a45abc90190c0bff04d97e6d2b541b4bb9f12 # last commit before the unified layout (#117)
         run: |
           SUITE_DIR="${{ github.workspace }}/../JSON-Schema-Test-Suite"
-          git clone -q --depth 1 https://github.com/json-schema-org/JSON-Schema-Test-Suite.git "$SUITE_DIR"
+          git init -q "$SUITE_DIR"
+          git -C "$SUITE_DIR" remote add origin https://github.com/json-schema-org/JSON-Schema-Test-Suite.git
+          git -C "$SUITE_DIR" fetch -q --depth 1 origin "$LATEST_SUITE_REF"
+          git -C "$SUITE_DIR" checkout -q FETCH_HEAD
           SHA=$(git -C "$SUITE_DIR" rev-parse HEAD)
-          echo "JSON Schema Test Suite: main @ \`$SHA\` ($(git -C "$SUITE_DIR" log -1 --format=%cs))" >> "$GITHUB_STEP_SUMMARY"
+          echo "JSON Schema Test Suite: $LATEST_SUITE_REF @ \`$SHA\` ($(git -C "$SUITE_DIR" log -1 --format=%cs))" >> "$GITHUB_STEP_SUMMARY"
       - id: s0_1
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -48,11 +56,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The long-term-support check (DC-4) reads the runtime the build runs on, so this job runs Gradle on the latest
+      # LTS. The library still targets Java 21 (jvmToolchain(21) compiles with the 21 installed alongside): raising
+      # the target would drop every caller still on 21.
       - id: s0_1
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: |
+            21
+            25
           cache: gradle
       - id: setup
         run: ./gradlew --no-daemon testClasses

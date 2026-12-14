@@ -560,7 +560,7 @@ is a drop-in replacement at compile time. The major version reflects **changed v
 - **Error content changed.** `ValidationError.schemaPath` was always `null` and is now always
   populated with the keyword location, so `toString()` output differs. Messages render numbers as
   written (`maximum 10`, not `10.0`) and quote the offending value. Do not assert on message text.
-- **Dependencies**: Kotlin 2.4.0, kotlinx-serialization-json 1.8.1, coroutines 1.10.2.
+- **Dependencies**: Kotlin 2.4.0, kotlinx-serialization-json 1.13.0, coroutines 1.10.2.
 
 If a value your data relies on now fails, it is worth checking against the official suite before
 assuming a regression — but pin 1.0.0 if you need the old verdicts.
@@ -572,12 +572,12 @@ assuming a regression — but pin 1.0.0 if you need the old verdicts.
 
 ### Test Coverage
 
-- **Custom Tests**: 1479 tests (100% passing)
+- **Custom Tests**: 1481 tests (100% passing)
   - Draft 2019-09: 47 tests
   - Draft 2020-12: 54 tests
   - Edge cases & thread safety: 39 tests
   - Depth limit protection: 19 tests
-  - Deeply nested values and schemas walked iteratively: 8 tests
+  - Deeply nested values and schemas walked iteratively; the 400-level limit on parsed JSON text: 10 tests
   - URI resolver (including the RFC 3986 §5.4 examples) and `JsonSchema.absoluteBaseUri()`: 93 tests
   - Format validation: 418 tests
   - Error messages (including JSON-escaped values): 33 tests
