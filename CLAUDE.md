@@ -226,7 +226,7 @@ git clone https://github.com/json-schema-org/JSON-Schema-Test-Suite.git ../JSON-
 
 Without it, `OfficialTestSuiteRunner` prints a warning and passes locally, but **fails** when `CI` is set.
 
-CI fetches the suite pinned to a SHA - `TEST_SUITE_REF` in `.github/workflows/ci.yml` - so upstream additions cannot turn a build red on their own. Bump that SHA periodically; keep the local clone near it (`git -C ../JSON-Schema-Test-Suite fetch && git checkout <ref>`) or local and CI results will diverge. `nightly.yml` builds against the suite's latest `main` every night, so a failing upstream addition shows up there first.
+CI fetches the suite pinned to a SHA - `TEST_SUITE_REF` in `.github/workflows/ci.yml` - so upstream additions cannot turn a build red on their own. Bump that SHA periodically; keep the local clone near it (`git -C ../JSON-Schema-Test-Suite fetch && git checkout <ref>`) or local and CI results will diverge. `nightly.yml` builds against the newest suite the runners can read every night (`LATEST_SUITE_REF`), so a failing upstream addition shows up there first. Upstream `main` now uses a unified layout the runners cannot read yet, so that ref and `TEST_SUITE_REF` cannot move past `245a45ab` until #117 ports them
 
 Skipped in the official suite: `vocabulary.json`, `infinite-loop-detection.json`, and `optional/` apart from `optional/format`, `optional/bignum.json` and `optional/ecmascript-regex.json`. Format tests run separately against a validator with `formatAssertion = true` (format is annotation-only by default in 2020-12, so the shared validator cannot run them). At the pinned SHA that leaves 168 of 4,630 assertions excluded in the two draft directories; the 4,462 that run pass 100%.
 
