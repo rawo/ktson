@@ -38,6 +38,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every item of an array (#66).
 
 ### Changed
+- **Breaking API change:** kotlinx-serialization-json, an `api` dependency, is now 1.13.0 (was 1.8.1), so callers
+  get 1.13.0 and kotlin-stdlib 2.4.10. Since 1.12 its parser rejects JSON nested more than 400 levels deep, so
+  `JsonSchema.fromString()` and `validate(instanceJson, schemaJson)` throw a `SerializationException` for such text
+  where they used to parse it, or overflow the stack on extreme depth. Deeper schemas and instances can still be built
+  as `JsonElement`s, or parsed with a `Json { maxNestingDepth = ... }` of the caller's own, and validated as before.
 - **Breaking API change:** the usage examples (`Example.kt`: a top-level `main()` and `example1BasicValidation` …
   `example7SchemaValidation` in `org.ktson`) moved from the library to the tests, where `ExampleTest` runs them. The JAR
   no longer contains `org.ktson.ExampleKt` (#113).

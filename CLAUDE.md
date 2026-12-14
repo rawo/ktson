@@ -167,7 +167,7 @@ validate()
 - **FormatValidationTest.kt** - 418 tests covering all supported format validators
 - **UriResolverTest.kt** - 93 tests for RFC 3986 URI resolution, including every §5.4 example and empty path segments
 - **DepthLimitTest.kt** - 19 tests for `maxValidationDepth` protection
-- **DeepStructureTest.kt** - 8 tests: value comparison, schema checks and anchor/`$id` searches walk 10,000-level JSON iteratively (#31)
+- **DeepStructureTest.kt** - 10 tests: value comparison, schema checks and anchor/`$id` searches walk 10,000-level JSON iteratively (#31); JSON text deeper than 400 levels fails to parse with a `SerializationException`
 - **PatternStackTest.kt** - 4 tests: a `pattern` or `patternProperties` regex that overflows the engine's stack fails as "could not be checked" instead of throwing (#32)
 - **ErrorMessageTest.kt** - 33 tests for error content (instance path, keyword, keyword location, wording)
 - **MessagePreviewTest.kt** - 8 tests: `const`/`enum` messages quote values within a fixed budget; strings and member names are cut before escaping, at exactly the prefix of the full rendering (#48, #93)
@@ -258,7 +258,9 @@ val validator = JsonValidator(
 schema (`{"properties":{"c":{"$ref":"#"}}}`) overflows around 700 levels, before the default limit. `validateInternal()`
 catches `StackOverflowError` and reports a `depth` error, so `validate()` never throws it. Comparisons, schema checks,
 anchor/`$id` searches and error-location walks are iterative and need no limit; `validateSchema()` runs on its own
-64 MB-stack thread.
+64 MB-stack thread. JSON text is parsed by kotlinx-serialization-json, which since 1.12 rejects more than 400 levels of
+nesting with a `SerializationException`: `JsonSchema.fromString()` and `validate(instanceJson, schemaJson)` throw it, and
+tests that need deeper JSON build it as `JsonElement`s.
 
 ### 2. Partial Support
 - IDNA validation (`hostname`, `idn-hostname`, `idn-email`) implements the hyphen rules, Punycode

@@ -1,7 +1,9 @@
 package org.ktson
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.DescribeSpec
 import io.kotest.matchers.shouldBe
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -99,6 +101,23 @@ class DeepStructureTest :
                 }
                 JsonValidator().validate(JsonPrimitive(1), JsonSchema(root)).isValid shouldBe true
                 JsonValidator().validate(JsonPrimitive("x"), JsonSchema(root)).isValid shouldBe false
+            }
+        }
+
+        // kotlinx-serialization-json 1.12+ limits parsing to 400 levels of nesting: text deeper than that fails with a
+        // SerializationException instead of overflowing the stack. Build deeper schemas and instances as JsonElements
+        describe("JSON text parsed by KtSON") {
+            val deepText = "[".repeat(10_000) + "]".repeat(10_000)
+            val validator = JsonValidator()
+
+            it("rejects 10,000 levels with a SerializationException, not a StackOverflowError") {
+                shouldThrow<SerializationException> { JsonSchema.fromString("""{"const":$deepText}""") }
+                shouldThrow<SerializationException> { validator.validate(deepText, "{}") }
+            }
+
+            it("parses 100 levels") {
+                val text = "[".repeat(100) + "]".repeat(100)
+                validator.validate(text, """{"const":$text}""").isValid shouldBe true
             }
         }
     })

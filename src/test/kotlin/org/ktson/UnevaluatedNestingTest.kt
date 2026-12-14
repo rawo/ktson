@@ -71,10 +71,17 @@ class UnevaluatedNestingTest :
                 val chainLevels = 400
                 val members = 2_000
 
+                // Built as elements: 400 levels nest the text 800 deep, past the parser's limit of 400
                 fun chain(keyword: String, innermost: String): JsonSchema {
-                    var schema = innermost
-                    repeat(chainLevels) { schema = """{"allOf":[$schema],"$keyword":false}""" }
-                    return JsonSchema.fromString(schema, version)
+                    var schema = json(innermost)
+                    repeat(chainLevels) {
+                        val inner = schema
+                        schema = buildJsonObject {
+                            put("allOf", JsonArray(listOf(inner)))
+                            put(keyword, JsonPrimitive(false))
+                        }
+                    }
+                    return JsonSchema(schema, version)
                 }
 
                 it("decide unevaluatedProperties in time") {

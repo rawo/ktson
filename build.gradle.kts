@@ -15,7 +15,7 @@ repositories {
 dependencies {
     // JSON serialization. `api`, not `implementation`: JsonElement is part of KtSON's public API
     // (JsonSchema.schema, validate(JsonElement, ...), schemaLoader), so consumers need it to compile.
-    api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
+    api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
 
     // Testing
     testImplementation(kotlin("test"))
