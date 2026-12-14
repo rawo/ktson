@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-14
+
+Major release: reference-resolution fixes that change verdicts and the URIs `schemaLoader` receives, a tidier public
+API (the examples leave the JAR, `JsonSchema.absoluteBaseUri()` is public), kotlinx-serialization-json 1.13.0 with its
+400-level parse limit, and performance fixes for nested `unevaluated*`, huge numbers, the `regex` format and URI-based
+`$ref`s. See "Upgrading from 4.0.0" in the README.
+
 ### Fixed
 - **Breaking verdict change:** a subschema whose `$id` is not a string (`{"$id":5}`, `{"$id":{}}`, `{"$id":null}`) no
   longer becomes a schema resource of its own during validation. Validation ignores a malformed `$id` everywhere else
