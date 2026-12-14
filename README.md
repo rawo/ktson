@@ -428,7 +428,7 @@ KtSON is not published to Maven Central.
 | Unevaluated Keywords | ✅ Complete | 100% |
 | Remote Schema Loading | ✅ Complete | Pluggable schemaLoader callback |
 | Format Validation | ✅ Complete | All 19 formats, assertion mode only: email, idn-email, uri, uri-reference, uri-template, iri, iri-reference, date, time, date-time, duration, ipv4, ipv6, uuid, hostname, idn-hostname, json-pointer, relative-json-pointer, regex |
-| **Official Test Suite** | ✅ **100%** | **4,462/4,462 passing** (includes `optional/format`, `optional/bignum` and `optional/ecmascript-regex`) |
+| **Official Test Suite** | ✅ **100%** | **4,451/4,451 passing** (2019-09 and 2020-12, format assertion and annotation cases, `optional/bignum` and `optional/ecmascript-regex`) |
 
 See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) for detailed feature breakdown.
 
@@ -612,7 +612,7 @@ assuming a regression — but pin 1.0.0 if you need the old verdicts.
 
 ### Test Coverage
 
-- **Custom Tests**: 1481 tests (100% passing)
+- **Custom Tests**: 1488 tests (100% passing)
   - Draft 2019-09: 47 tests
   - Draft 2020-12: 54 tests
   - Edge cases & thread safety: 39 tests
@@ -664,14 +664,17 @@ assuming a regression — but pin 1.0.0 if you need the old verdicts.
   - `validateSchema` against the official meta-schemas: 36 tests
   - Embedded meta-schemas identical to the test resources: 17 tests
   - The usage examples in `Example.kt` run: 1 test
+  - The official suite runner's `compatibility` matching: 7 tests
 
-- **Official JSON Schema Test Suite**: 4,462 tests
-  - ✅ Passing: 4,462 (100%)
+- **Official JSON Schema Test Suite**: 4,451 tests
+  - ✅ Passing: 4,451 (100%)
   - ❌ Failing: 0
-  - Includes the `optional/format` files, `optional/bignum.json` and `optional/ecmascript-regex.json` for both drafts; `vocabulary.json`,
-    `infinite-loop-detection.json` and the rest of `optional/` are not run yet
+  - The cases of `validation/tests` that apply to 2019-09 or 2020-12, including the format-assertion and
+    format-annotation cases, `optional/bignum.json` and `optional/ecmascript-regex.json`; `vocabulary.json`,
+    `infinite-loop-detection*.json`, `proposals/` and the rest of `optional/` are not run yet
 
-- **Official output-tests**: 6 (Basic format, both drafts; `readOnly.json` needs annotations and is not run),
+- **Official output-tests**: 6 (Basic format, both drafts, kept in `src/test/resources/output-tests` since upstream
+  dropped them; `readOnly.json` needs annotations and is not run),
   plus 2 checks of KtSON's Basic output for a `$ref` schema against the official output schema
 
 - **Performance Tests**: 9 tests (100% passing)
@@ -692,7 +695,7 @@ assuming a regression — but pin 1.0.0 if you need the old verdicts.
 - ✅ **One RFC 3986/3987 parser** behind `uri`, `uri-reference`, `iri` and `iri-reference`
 - ✅ **RFC 6570 grammar** for `uri-template`; **ECMA 262 syntax rules** for `regex` and `pattern`
 - ✅ **Remote schema loading implemented** (pluggable `schemaLoader` callback)
-- ✅ **100% official test suite pass rate** (4,462/4,462 tests)
+- ✅ **100% official test suite pass rate** (4,451/4,451 tests)
 - ✅ **Exact numeric comparisons** for bounds, integer classification, `multipleOf` and numeric equality
 - ✅ `unevaluatedProperties` and `unevaluatedItems` implemented
 - ✅ `$dynamicRef` / `$dynamicAnchor` full dynamic scope resolution

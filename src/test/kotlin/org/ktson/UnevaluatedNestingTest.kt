@@ -65,7 +65,9 @@ class UnevaluatedNestingTest :
 
         // Each level's verdict pass collects what its subtree evaluated, and the collection of every level above walked
         // that subtree again: 400 levels of allOf over 2,000 properties took 3.2 s, about 4x per doubling (#106). A
-        // collected set is now reused while its instance is being collected, so the cost follows levels + properties
+        // collected set is now reused while its instance is being collected, so the cost follows levels + properties.
+        // 400 levels need 512-768 KB of stack, close to a default thread's 1 MB: out of stack, validate() reports a depth
+        // error instead (#50), so a CI runner made the valid instance invalid. These measure time, so they get 64 MB
         SchemaVersion.entries.forEach { version ->
             describe("400 levels of allOf with unevaluated* over 2,000 evaluated members in $version") {
                 val chainLevels = 400
@@ -92,9 +94,11 @@ class UnevaluatedNestingTest :
                         put("z", JsonPrimitive(1))
                     }
                     val validator = JsonValidator()
-                    val millis = measureTimeMillis {
-                        validator.validate(valid, schema).isValid shouldBe true
-                        validator.validate(invalid, schema).isValid shouldBe false
+                    val millis = onLargeStack {
+                        measureTimeMillis {
+                            validator.validate(valid, schema).isValid shouldBe true
+                            validator.validate(invalid, schema).isValid shouldBe false
+                        }
                     }
                     millis shouldBeLessThan 1_500
                 }
@@ -103,9 +107,11 @@ class UnevaluatedNestingTest :
                     val first = if (version == SchemaVersion.DRAFT_2019_09) "items" else "prefixItems"
                     val schema = chain("unevaluatedItems", """{"$first":[${List(members) { "true" }.joinToString(",")}]}""")
                     val validator = JsonValidator()
-                    val millis = measureTimeMillis {
-                        validator.validate(JsonArray(List(members) { JsonPrimitive(it) }), schema).isValid shouldBe true
-                        validator.validate(JsonArray(List(members + 1) { JsonPrimitive(it) }), schema).isValid shouldBe false
+                    val millis = onLargeStack {
+                        measureTimeMillis {
+                            validator.validate(JsonArray(List(members) { JsonPrimitive(it) }), schema).isValid shouldBe true
+                            validator.validate(JsonArray(List(members + 1) { JsonPrimitive(it) }), schema).isValid shouldBe false
+                        }
                     }
                     millis shouldBeLessThan 1_500
                 }
@@ -215,3 +221,12 @@ class UnevaluatedNestingTest :
             JsonValidator(maxValidationDepth = 6).validate(json("""{"a":1}"""), schema).isValid shouldBe false
         }
     })
+
+/** Runs [block] on a thread with a 64 MB stack and returns its result, rethrowing what it throws. */
+private fun <T> onLargeStack(block: () -> T): T {
+    var result: Result<T>? = null
+    val thread = Thread(null, { result = runCatching(block) }, "large-stack", 64L shl 20)
+    thread.start()
+    thread.join()
+    return result!!.getOrThrow()
+}

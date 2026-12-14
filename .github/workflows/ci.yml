@@ -19,7 +19,7 @@ permissions:
 env:
   # The JSON Schema Test Suite commit the "Checkout JSON Schema Test Suite" steps fetch. Pinned so upstream additions
   # cannot turn this build red on their own; bump it to the latest main SHA from time to time.
-  TEST_SUITE_REF: 5b0ee1613e45fcc2bddac00e07c19cd49b00d8a8 # main @ 2026-09-21
+  TEST_SUITE_REF: c03f61e290a7f2d36f31ec16d2570c391c594797 # main @ 2026-12-09
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true

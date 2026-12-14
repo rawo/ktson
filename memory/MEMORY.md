@@ -8,9 +8,9 @@ of them in the same commit as every change (test counts, fixed issues, features,
 - Version: 5.0.0 (released 2026-12-14, tag `v5.0.0`; major because of breaking verdict and API changes since 4.0.0);
   later changes go under `## [Unreleased]` in `CHANGELOG.md`
 - Kotlin 2.4.0, Java 21, Gradle 9.1.0, kotlinx-serialization-json, Kotest
-- Official JSON Schema Test Suite: 4,462 assertions run, 100% passing (168 excluded), pinned by `TEST_SUITE_REF`
+- Official JSON Schema Test Suite: 4,451 assertions run, 100% passing (215 of 4,666 excluded), pinned by `TEST_SUITE_REF`
   in `.github/workflows/ci.yml`
-- Custom tests: 1,481 (100% passing); the full `./gradlew test` run is 5,951 tests
+- Custom tests: 1,488 (100% passing); the full `./gradlew test` run is 5,947 tests
 - `kotlinx-coroutines-core`/`-test` are test-only dependencies; the API is synchronous
 
 ## Architecture
@@ -117,6 +117,11 @@ of them in the same commit as every change (test counts, fixed issues, features,
 - **#108 (2026-11-10): DONE** (perf, verdicts unchanged). `ReferenceResolver.unloadable` remembers URIs the store
   could not load for the rest of the validation; `SchemaStore` still caches no miss. `ContainsEvaluationTest` used
   loader calls to count evaluated items (1,000); it now expects 1, and its 0-call short-circuit checks are unchanged.
+- **#117 (2026-12-14): DONE.** Upstream unified the suite (one `validation/tests` for all dialects, per-case
+  `compatibility`, format tags, per-case `externalSchemas`, no `output-tests`). `OfficialTestSuiteRunner` reads it
+  (`isCompatible()`, `SuiteCompatibilityTest`); the output tests are kept in `src/test/resources/output-tests` from
+  245a45ab; both pins moved to main (c03f61e2): 4,451 run, 215 excluded, 0 failures. The drop from 4,462 is upstream's
+  deduplication, not new skips.
 - **kotlinx-serialization-json 1.13.0 (2026-12-14):** bumped from 1.8.1 for the nightly dependency-lag check; the user
   chose to accept 1.12+'s 400-level parse limit (breaking for `fromString`/`validate(String, String)`) rather than
   override `maxNestingDepth`. Deep tests build `JsonElement`s; `DeepStructureTest` pins the limit.

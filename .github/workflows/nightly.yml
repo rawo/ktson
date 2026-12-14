@@ -20,16 +20,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Unlike ci.yml, which pins TEST_SUITE_REF, this run takes the newest suite KtSON's runners can read, so an
-      # upstream addition KtSON fails shows up here first. When it does, fix the validator or keep the pin and bump it
-      # later (/bump-test-suite).
-      # Upstream main switched to the unified layout (validation/tests, `compatibility`, no output-tests) right after
-      # 245a45ab (2026-11-03), and OfficialTestSuiteRunner still reads tests/draft*. Until it is ported (#117) this
-      # job uses that commit, the last one with the old layout; set LATEST_SUITE_REF back to main afterwards.
+      # Unlike ci.yml, which pins TEST_SUITE_REF, this run takes the suite's latest main, so an upstream addition
+      # KtSON fails shows up here first. When it does, fix the validator or keep the pin and bump it later
+      # (/bump-test-suite). If upstream changes its layout again, pin LATEST_SUITE_REF to the last commit the runner
+      # reads until the runner is ported, as was done for the unified layout (#117).
       - id: suite
         name: Checkout the latest JSON Schema Test Suite
         env:
-          LATEST_SUITE_REF: 245a45abc90190c0bff04d97e6d2b541b4bb9f12 # last commit before the unified layout (#117)
+          LATEST_SUITE_REF: main
         run: |
           SUITE_DIR="${{ github.workspace }}/../JSON-Schema-Test-Suite"
           git init -q "$SUITE_DIR"
