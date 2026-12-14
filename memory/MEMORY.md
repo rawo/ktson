@@ -5,7 +5,7 @@ of them in the same commit as every change (test counts, fixed issues, features,
 
 ## Project State (as of 2026-12-14)
 
-- Version: 5.0.0 (release prepared 2026-12-14; major because of breaking verdict and API changes since 4.0.0);
+- Version: 5.0.0 (released 2026-12-14, tag `v5.0.0`; major because of breaking verdict and API changes since 4.0.0);
   later changes go under `## [Unreleased]` in `CHANGELOG.md`
 - Kotlin 2.4.0, Java 21, Gradle 9.1.0, kotlinx-serialization-json, Kotest
 - Official JSON Schema Test Suite: 4,462 assertions run, 100% passing (168 excluded), pinned by `TEST_SUITE_REF`
