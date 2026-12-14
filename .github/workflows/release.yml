@@ -95,9 +95,12 @@ jobs:
             # keep the scope as a bold label, drop the rest of the prefix
             description=$(printf '%s' "$subject" | sed -E 's/^[a-z]+\(([^)]+)\)!?: /**\1**: /; s/^[a-z]+!?: //')
 
-            # a footer may wrap over several lines, so take everything from the marker onwards
+            # a footer may wrap over several lines: take it from the marker up to a blank line or the next footer
+            # (`Co-Authored-By:`, `Refs #117`), so trailers after it do not end up in the notes
             breaking_footer=$(printf '%s' "$body" \
-              | awk '/^BREAKING[ -]CHANGE:/ { found = 1; sub(/^BREAKING[ -]CHANGE: */, "") } found' \
+              | awk '!found && /^BREAKING[ -]CHANGE:/ { found = 1; sub(/^BREAKING[ -]CHANGE: */, ""); print; next }
+                     found && (/^[[:space:]]*$/ || /^[A-Za-z][A-Za-z-]*(: | #)/) { exit }
+                     found' \
               | tr '\n' ' ' | sed -E 's/  +/ /g; s/ +$//')
 
             if printf '%s' "$subject" | grep -qE '^[a-z]+(\([^)]*\))?!:' || [ -n "$breaking_footer" ]; then
