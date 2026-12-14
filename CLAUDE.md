@@ -212,9 +212,10 @@ validate()
 - **AbsoluteKeywordLocationTest.kt** - 53 tests for `absoluteKeywordLocation` across `$ref`, anchors, relative `$id`, remote refs, `$dynamicRef`, `$recursiveRef`, URN `$id` and base URIs
 - **JavaOutputUsageTest.kt** - 2 tests running `src/test/java/org/ktson/JavaOutputUsage.java`, a Java caller of the output API
 - **JavaApiUsageTest.kt** - 13 tests running `src/test/java/org/ktson/JavaApiUsage.java`, a Java caller of `JsonSchema`, `JsonValidator` and `JsonPointer`
-- **OfficialOutputTestRunner.kt** - Runs the suite's `output-tests` content files against Basic output (skips `readOnly.json`, which needs annotations); fails if a draft has no runnable files; also checks KtSON's Basic output for a `$ref` schema against the output schema's `basic` definition
+- **OfficialOutputTestRunner.kt** - Runs the suite's `output-tests` content files, kept in `src/test/resources/output-tests` since upstream dropped them (#117), against Basic output (skips `readOnly.json`, which needs annotations); fails if a draft has no runnable files; also checks KtSON's Basic output for a `$ref` schema against the output schema's `basic` definition
 - **OutputTestFilesTest.kt** - 4 tests for the runner's file discovery (missing, empty or fully skipped `content/` must fail)
-- **OfficialTestSuiteRunner.kt** - Runs official JSON Schema Test Suite (draft2019-09 + draft2020-12), including `optional/format`, `optional/bignum.json` and `optional/ecmascript-regex.json`
+- **OfficialTestSuiteRunner.kt** - Runs the official JSON Schema Test Suite's `validation/tests` for 2019-09 and 2020-12, selecting cases by `compatibility` and format tags, with `optional/bignum.json` and `optional/ecmascript-regex.json` (#117)
+- **SuiteCompatibilityTest.kt** - 7 tests: the runner's `compatibility` matching follows the suite README's algorithm and examples (#117)
 - **PerformanceTest.kt** - 9 performance tests, including three numeric benchmarks (excluded from default test run)
 - **RequirementTags.kt** - not a test: the Kotest tags (OL-1, IN-1, CF-2, TE-1, CC-2) that specs carry; `ci.yml` runs each tag and fails when no test with it ran (see `PIPELINES.md`)
 
@@ -226,9 +227,18 @@ git clone https://github.com/json-schema-org/JSON-Schema-Test-Suite.git ../JSON-
 
 Without it, `OfficialTestSuiteRunner` prints a warning and passes locally, but **fails** when `CI` is set.
 
-CI fetches the suite pinned to a SHA - `TEST_SUITE_REF` in `.github/workflows/ci.yml` - so upstream additions cannot turn a build red on their own. Bump that SHA periodically; keep the local clone near it (`git -C ../JSON-Schema-Test-Suite fetch && git checkout <ref>`) or local and CI results will diverge. `nightly.yml` builds against the newest suite the runners can read every night (`LATEST_SUITE_REF`), so a failing upstream addition shows up there first. Upstream `main` now uses a unified layout the runners cannot read yet, so that ref and `TEST_SUITE_REF` cannot move past `245a45ab` until #117 ports them
+CI fetches the suite pinned to a SHA - `TEST_SUITE_REF` in `.github/workflows/ci.yml` - so upstream additions cannot turn a build red on their own. Bump that SHA periodically; keep the local clone near it (`git -C ../JSON-Schema-Test-Suite fetch && git checkout <ref>`) or local and CI results will diverge. `nightly.yml` builds against the suite's latest `main` every night (`LATEST_SUITE_REF`), so a failing upstream addition shows up there first
 
-Skipped in the official suite: `vocabulary.json`, `infinite-loop-detection.json`, and `optional/` apart from `optional/format`, `optional/bignum.json` and `optional/ecmascript-regex.json`. Format tests run separately against a validator with `formatAssertion = true` (format is annotation-only by default in 2020-12, so the shared validator cannot run them). At the pinned SHA that leaves 168 of 4,630 assertions excluded in the two draft directories; the 4,462 that run pass 100%.
+The suite keeps one set of test cases for every dialect in `validation/tests` (#117). The runner runs, for 2019-09
+and 2020-12 each, the cases whose `compatibility` admits that release (`isCompatible()`, the README's algorithm) and
+whose tags it knows: `format-assertion` cases run with `formatAssertion = true`, `format-annotation` and untagged ones
+with `false` (format is an annotation by default in both drafts), and a case with any other tag is skipped. A case's
+`externalSchemas` (the old `remotes/`) are served by a schema loader of that case only, since two cases may give one
+URI different documents; meta-schemas come from `src/test/resources/schemas`. Skipped: `vocabulary.json`,
+`infinite-loop-detection*.json`, `proposals/` and `optional/` apart from `optional/bignum.json` and
+`optional/ecmascript-regex.json`. At the pinned SHA that leaves 215 of 4,666 assertions excluded; the 4,451 that run
+pass 100%. `.claude/skills/bump-test-suite/scripts/count_assertions.py` counts them the same way; keep it in step with
+the runner.
 
 Test memory configuration: min 512MB, max 2GB heap
 

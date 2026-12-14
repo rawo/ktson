@@ -2,12 +2,12 @@
 
 ## Current State (5.0.0, 2026-12-14)
 
-**Official test suite**: 100% (4,462 / 4,462 assertions in `draft2019-09` and `draft2020-12`, including
-`optional/format`, `optional/bignum.json` and `optional/ecmascript-regex.json`). 168 assertions are excluded:
-`vocabulary.json`, `infinite-loop-detection.json` and the rest of `optional/`. The suite is pinned to
-`TEST_SUITE_REF` in `.github/workflows/ci.yml`.
+**Official test suite**: 100% (4,451 / 4,451 assertions for 2019-09 and 2020-12 from the unified `validation/tests`,
+including the format-assertion and format-annotation cases, `optional/bignum.json` and `optional/ecmascript-regex.json`).
+215 assertions are excluded: `vocabulary.json`, `infinite-loop-detection*.json` and the rest of `optional/`. The suite is
+pinned to `TEST_SUITE_REF` in `.github/workflows/ci.yml`.
 
-**Custom tests**: 1,481 (100% passing); see the README's Test Coverage section and the per-file list in `CLAUDE.md`.
+**Custom tests**: 1,488 (100% passing); see the README's Test Coverage section and the per-file list in `CLAUDE.md`.
 
 ## What's Implemented ✅
 
@@ -77,7 +77,9 @@
 ## Historical Progress
 
 The early milestones were measured against a smaller selection of the suite (2,376, later 2,653 assertions); the
-selection grew to 4,462 as `optional/format`, `optional/bignum.json` and `optional/ecmascript-regex.json` were added.
+selection grew to 4,462 as `optional/format`, `optional/bignum.json` and `optional/ecmascript-regex.json` were added,
+then settled at 4,451 when upstream merged the per-draft directories into one unified suite and dropped duplicates
+(#117).
 
 | Milestone | Pass Rate | Failures |
 |---|---|---|
@@ -93,3 +95,4 @@ selection grew to 4,462 as `optional/format`, `optional/bignum.json` and `option
 | After `unevaluatedItems` | 99.6% | 9 |
 | After remote schema loading (2,653 assertions) | 100% | 0 |
 | With `optional/format`, `bignum`, `ecmascript-regex` (4,462 assertions) | **100%** | **0** |
+| Unified suite, format assertion and annotation cases (4,451 assertions) | **100%** | **0** |

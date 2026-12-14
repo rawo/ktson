@@ -10,12 +10,12 @@ The **official JSON Schema Test Suite** is the industry-standard test suite used
 
 ### Overall Statistics
 
-**Total Tests Executed**: 2,653
-**Passing**: 2,653 ✅
+**Total Tests Executed**: 4,451 (2019-09 and 2020-12, from the unified `validation/tests`)
+**Passing**: 4,451 ✅
 **Failing**: 0
 **Pass Rate**: **100%** 🎯
 
-**Last Updated**: February 2026
+**Last Updated**: December 2026 (suite `main` @ 2026-12-09)
 
 ## What's Working ✅
 
@@ -34,7 +34,7 @@ The **official JSON Schema Test Suite** is the industry-standard test suite used
 
 ### Remote Schema Loading (100% coverage)
 - ✅ Cross-document `$ref` to external schemas via loader callback
-- ✅ `localhost:1234` → local filesystem remotes directory
+- ✅ Each test case's `externalSchemas` → a schema loader scoped to that case
 - ✅ `json-schema.org` → bundled classpath meta-schemas
 - ✅ Correct `resourceRoot` tracking for fragment resolution in loaded schemas
 - ✅ Inline schemas with relative `$id` resolved to absolute URIs

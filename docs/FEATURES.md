@@ -121,10 +121,10 @@ implemented yet ([#5](https://github.com/rawo/ktson/issues/5)).
 
 ## Test Coverage
 
-- **Official JSON Schema Test Suite:** 4,462 / 4,462 assertions (100%) for `draft2019-09` and `draft2020-12`,
-  including `optional/format`, `optional/bignum.json` and `optional/ecmascript-regex.json`; plus the official
-  `output-tests` against Basic output
-- **Custom tests:** 1,481, covering keywords for both drafts, formats, references, `unevaluated*`, output formats,
+- **Official JSON Schema Test Suite:** 4,451 / 4,451 assertions (100%) for 2019-09 and 2020-12 from the unified
+  `validation/tests`, including the format cases, `optional/bignum.json` and `optional/ecmascript-regex.json`; plus
+  the official `output-tests` (kept in the test resources) against Basic output
+- **Custom tests:** 1,488, covering keywords for both drafts, formats, references, `unevaluated*`, output formats,
   error locations, numeric precision, concurrency, validator lifecycle and Java callers. The README's Test Coverage
   section and `CLAUDE.md` break them down per file
 - **Performance tests:** 9, run with `./gradlew performanceTest`

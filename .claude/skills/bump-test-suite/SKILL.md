@@ -32,16 +32,20 @@ git -C ../JSON-Schema-Test-Suite log -1 --format='%H %cs %s'
 
 If the new SHA equals the pinned one, report "already up to date" and stop.
 
-Look at what changed in the drafts that run. Only these directories matter:
+Look at what changed in the test cases. The suite keeps one set of cases for every dialect in `validation/tests`, and
+the runner picks those whose `compatibility` admits 2019-09 or 2020-12 (#117):
 
 ```bash
-git -C ../JSON-Schema-Test-Suite diff --stat <OLD_SHA> HEAD -- tests/draft2019-09 tests/draft2020-12
+git -C ../JSON-Schema-Test-Suite diff --stat <OLD_SHA> HEAD -- validation/tests
 ```
 
-Also note any **new files under `optional/`**. The runner skips `optional/` except
-`optional/format`, `optional/bignum.json` and `optional/ecmascript-regex.json`, so new optional files are
-not run. Mention them to
-the user rather than enabling them.
+Also note any **new files under `validation/tests/optional/` or `proposals/`**, and any **new tag** besides
+`format-assertion`/`format-annotation`. The runner runs only `optional/bignum.json` and `optional/ecmascript-regex.json`
+from `optional/`, no proposals, and skips cases with an unknown tag, so these are not run. Mention them to the user
+rather than enabling them.
+
+If the layout itself changed (files moved out of `validation/tests`, a new property every runner must read), stop:
+the runner needs porting first, as #117 did for the unified layout.
 
 ## 3. Run the official suite
 
@@ -68,7 +72,8 @@ When everything passes:
 1. In `.github/workflows/ci.yml`, set `TEST_SUITE_REF` to the full 40-character SHA and update
    the trailing comment to `# main @ <commit date, YYYY-MM-DD>`.
 2. Recount: `python3 .claude/skills/bump-test-suite/scripts/count_assertions.py`.
-   If the skip list in `OfficialTestSuiteRunner.kt` changed, update `excluded()` in the script first.
+   If the skip list or tag rule in `OfficialTestSuiteRunner.kt` changed, update `SKIPPED`, `OPTIONAL` or `runs()` in
+   the script first.
 3. Replace the old numbers wherever they describe the *current* suite:
    - `CLAUDE.md`: the "At the pinned SHA that leaves X of Y assertions excluded … the Z that run
      pass 100%" sentence.

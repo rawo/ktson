@@ -3,230 +3,168 @@ package org.ktson
 import io.kotest.core.spec.style.DescribeSpec
 import io.kotest.core.spec.style.scopes.DescribeSpecContainerScope
 import io.kotest.matchers.shouldBe
-import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import java.io.File
 
 /**
  * Test runner for the official JSON Schema Test Suite
  * https://github.com/json-schema-org/JSON-Schema-Test-Suite
+ *
+ * The suite keeps one set of test cases for every dialect in validation/tests (#117). Each case names the releases it
+ * applies to in `compatibility`, the `format` behaviour it expects in `tags`, and the documents its references load in
+ * `externalSchemas`; validation/README.md describes how a runner reads them.
  */
 class OfficialTestSuiteRunner :
     DescribeSpec({
         tags(RequirementTags.CRITICAL_PATHS)
 
-    // For Draft 2020-12, format is annotation by default (not assertion)
-    // For Draft 2019-09, format should be validated
-    val testSuiteBase = File("../JSON-Schema-Test-Suite/tests")
+        val testSuiteBase = File("../JSON-Schema-Test-Suite/validation/tests")
 
-    if (testSuiteBase.exists()) {
-        val schemaLoader = buildSchemaLoader(testSuiteBase)
-
-        // Draft 2019-09 Tests
-        describe("Official Test Suite: Draft 2019-09") {
-            val draft201909Dir = File(testSuiteBase, "draft2019-09")
-
-            if (draft201909Dir.exists()) {
-                val validator201909 = JsonValidator(formatAssertion = true, schemaLoader = schemaLoader)
-                runTestsFromDirectory(
-                    directory = draft201909Dir,
-                    version = SchemaVersion.DRAFT_2019_09,
-                    validator = validator201909,
-                )
-                runFormatTests(draft201909Dir, SchemaVersion.DRAFT_2019_09, schemaLoader)
-                runOptionalTests(draft201909Dir, SchemaVersion.DRAFT_2019_09, validator201909)
-            } else {
-                it("directory not found") {
-                    throw IllegalStateException("Draft 2019-09 directory not found")
+        if (testSuiteBase.exists()) {
+            val files = suiteFiles(testSuiteBase)
+            DIALECTS.forEach { dialect ->
+                describe("Official Test Suite: ${dialect.name}") {
+                    files.forEach { file -> runTestsFromFile(file, file.relativeTo(testSuiteBase).path, dialect) }
+                }
+            }
+        } else {
+            describe("Test Suite Not Found") {
+                it("should have test suite at ${testSuiteBase.absolutePath}") {
+                    val message = buildString {
+                        appendLine("JSON Schema Test Suite not found at ${testSuiteBase.absolutePath}")
+                        appendLine("Clone it next to this project:")
+                        appendLine("  git clone https://github.com/json-schema-org/JSON-Schema-Test-Suite.git ../JSON-Schema-Test-Suite")
+                    }
+                    // On CI a missing suite means the official tests silently did not run, so fail loudly.
+                    check(System.getenv("CI") == null) { message }
+                    println("WARNING: $message")
                 }
             }
         }
+    })
 
-        // Draft 2020-12 Tests
-        describe("Official Test Suite: Draft 2020-12") {
-            val draft202012Dir = File(testSuiteBase, "draft2020-12")
+/** A dialect KtSON supports, with the release number the suite's `compatibility` uses for it. */
+private class Dialect(val name: String, val release: Int, val version: SchemaVersion)
 
-            if (draft202012Dir.exists()) {
-                // In 2020-12, format is annotation by default
-                val validator202012 = JsonValidator(formatAssertion = false, schemaLoader = schemaLoader)
-                runTestsFromDirectory(
-                    directory = draft202012Dir,
-                    version = SchemaVersion.DRAFT_2020_12,
-                    validator = validator202012,
-                )
-                runFormatTests(draft202012Dir, SchemaVersion.DRAFT_2020_12, schemaLoader)
-                runOptionalTests(draft202012Dir, SchemaVersion.DRAFT_2020_12, validator202012)
-            } else {
-                it("directory not found") {
-                    throw IllegalStateException("Draft 2020-12 directory not found")
-                }
-            }
-        }
-    } else {
-        describe("Test Suite Not Found") {
-            it("should have test suite at ${testSuiteBase.absolutePath}") {
-                val message = buildString {
-                    appendLine("JSON Schema Test Suite not found at ${testSuiteBase.absolutePath}")
-                    appendLine("Clone it next to this project:")
-                    appendLine("  git clone https://github.com/json-schema-org/JSON-Schema-Test-Suite.git ../JSON-Schema-Test-Suite")
-                }
-                // On CI a missing suite means the official tests silently did not run, so fail loudly.
-                check(System.getenv("CI") == null) { message }
-                println("WARNING: $message")
-            }
-        }
-    }
-})
+private val DIALECTS = listOf(
+    Dialect("Draft 2019-09", 2019, SchemaVersion.DRAFT_2019_09),
+    Dialect("Draft 2020-12", 2020, SchemaVersion.DRAFT_2020_12),
+)
+
+/** Files in validation/tests that are not run: vocabularies and infinite-loop detection are not supported. */
+private val SKIPPED_FILES = setOf("vocabulary.json", "infinite-loop-detection.json", "infinite-loop-detection-legacy.json")
 
 /**
- * Build a schema loader that maps:
- *  - http://localhost:1234/... → remotes/ directory next to the test suite
- *  - https://json-schema.org/... → bundled resources in src/test/resources/schemas/
+ * The optional files KtSON supports: arbitrary-precision numbers (bignum.json) and the ECMA 262 regex dialect of
+ * `pattern` and `patternProperties` (ecmascript-regex.json, #69). The rest of optional/ and proposals/ are not run.
  */
-private fun buildSchemaLoader(testSuiteBase: File): (String) -> JsonElement? {
-    val remotesBase = File(testSuiteBase.parentFile, "remotes")
-    return { uri ->
-        when {
-            uri.startsWith("http://localhost:1234/") -> {
-                val relativePath = uri.removePrefix("http://localhost:1234/")
-                val file = File(remotesBase, relativePath)
-                if (file.exists()) Json.parseToJsonElement(file.readText()) else null
-            }
-            uri.startsWith("https://json-schema.org/") -> {
-                val resourcePath = "/schemas/" + uri.removePrefix("https://json-schema.org/") + ".json"
-                OfficialTestSuiteRunner::class.java.getResourceAsStream(resourcePath)
-                    ?.use { Json.parseToJsonElement(it.bufferedReader().readText()) }
-            }
-            else -> null
-        }
-    }
-}
-
-/**
- * The per-format test files live under optional/ because format assertion is opt-in.
- * They are run separately, against a validator that asserts formats in both drafts.
- */
-private suspend fun DescribeSpecContainerScope.runFormatTests(
-    draftDirectory: File,
-    version: SchemaVersion,
-    schemaLoader: (String) -> JsonElement?,
-) {
-    val formatDirectory = File(draftDirectory, "optional/format")
-    if (!formatDirectory.exists()) return
-    describe("optional/format") {
-        val validator = JsonValidator(formatAssertion = true, schemaLoader = schemaLoader)
-        formatDirectory.listFiles()?.sortedBy { it.name }?.filter { it.isFile && it.extension == "json" }?.forEach { file ->
-            runTestsFromFile(file, version, validator)
-        }
-    }
-}
-
-/**
- * Run the optional test files KtSON supports: arbitrary-precision numbers (bignum.json) and the
- * ECMA 262 regex dialect of `pattern` and `patternProperties` (ecmascript-regex.json, #69).
- */
-private suspend fun DescribeSpecContainerScope.runOptionalTests(
-    draftDirectory: File,
-    version: SchemaVersion,
-    validator: JsonValidator,
-) {
-    OPTIONAL_FILES.forEach { name ->
-        val file = File(draftDirectory, "optional/$name")
-        if (file.exists()) {
-            describe("optional/${file.nameWithoutExtension}") {
-                runTestsFromFile(file, version, validator)
-            }
-        }
-    }
-}
-
 private val OPTIONAL_FILES = listOf("bignum.json", "ecmascript-regex.json")
 
 /**
- * Recursively run tests from a directory
+ * The suite files to run: the JSON files directly in [testSuiteBase] that are not skipped, then the supported optional
+ * ones. Fails when there are none, so a checkout that moves or renames them turns the runner red instead of letting it
+ * pass with zero tests.
  */
-private suspend fun DescribeSpecContainerScope.runTestsFromDirectory(directory: File, version: SchemaVersion, validator: JsonValidator) {
-    // optional/format, bignum.json and ecmascript-regex.json run separately; other optional tests remain excluded
-    val filesToSkip = setOf(
-        "optional",
-        "vocabulary.json",
-        "infinite-loop-detection.json",
-    )
-
-    directory.listFiles()?.sortedBy { it.name }?.forEach { file ->
-        when {
-            file.isDirectory && file.name !in filesToSkip -> {
-                describe(file.name) {
-                    runTestsFromDirectory(file, version, validator)
-                }
-            }
-            file.isFile && file.extension == "json" && file.name !in filesToSkip -> {
-                runTestsFromFile(file, version, validator)
-            }
-        }
-    }
+private fun suiteFiles(testSuiteBase: File): List<File> {
+    val required = testSuiteBase.listFiles { file -> file.isFile && file.extension == "json" && file.name !in SKIPPED_FILES }.orEmpty().sortedBy { it.name }
+    check(required.isNotEmpty()) { "No test files in ${testSuiteBase.absolutePath}" }
+    return required + OPTIONAL_FILES.map { File(testSuiteBase, "optional/$it") }.filter { it.isFile }
 }
 
 /**
- * Run tests from a single JSON file
+ * Whether a test case whose `compatibility` is [compatibility] applies to [release], by the algorithm of the suite's
+ * validation/README.md: each constraint is a minimum (`7`), a maximum (`<=2019`) or a single release (`=2020`), the
+ * constraints are ordered smallest first, and the first one whose release is not below [release] decides.
  */
-private suspend fun DescribeSpecContainerScope.runTestsFromFile(file: File, version: SchemaVersion, validator: JsonValidator) {
-    try {
-        val content = file.readText()
-        val testCases = Json.parseToJsonElement(content).jsonArray
+internal fun isCompatible(compatibility: String?, release: Int): Boolean {
+    if (compatibility == null) return true
+    var compatible = true
+    for (constraint in compatibility.split(',').map { it.trim() }) {
+        val (operator, version) = when {
+            constraint.startsWith("<=") -> "<=" to constraint.removePrefix("<=").trim().toInt()
+            constraint.startsWith("=") -> "=" to constraint.removePrefix("=").trim().toInt()
+            else -> "" to constraint.toInt()
+        }
+        compatible = when (operator) {
+            "<=" -> release <= version
+            "=" -> release == version
+            else -> release >= version
+        }
+        if (release <= version) break
+    }
+    return compatible
+}
 
-        describe(file.nameWithoutExtension) {
-            testCases.forEachIndexed { caseIndex, testCaseElement ->
-                val testCase = testCaseElement.jsonObject
-                val description = testCase["description"]?.jsonPrimitive?.content ?: "Test case $caseIndex"
-                val schema = testCase["schema"] ?: JsonObject(emptyMap())
+/** Tags a test case may carry, mapped to the `formatAssertion` setting they expect; a case with another tag is not run. */
+private val FORMAT_TAGS = mapOf("format-assertion" to true, "format-annotation" to false)
 
-                describe(description) {
-                    val tests = testCase["tests"]?.jsonArray ?: JsonArray(emptyList())
+/**
+ * A schema loader for one test case: its `externalSchemas` by retrieval URI (they are scoped to the case, since two
+ * cases may give one URI different documents) and the meta-schemas from the bundled resources.
+ */
+private fun schemaLoader(externalSchemas: JsonObject?): (String) -> JsonElement? = { uri ->
+    val retrievalUri = uri.removeSuffix("#")
+    externalSchemas?.entries?.firstOrNull { it.key.removeSuffix("#") == retrievalUri }?.value
+        ?: if (retrievalUri.startsWith("https://json-schema.org/")) {
+            val resourcePath = "/schemas/" + retrievalUri.removePrefix("https://json-schema.org/") + ".json"
+            OfficialTestSuiteRunner::class.java.getResourceAsStream(resourcePath)
+                ?.use { Json.parseToJsonElement(it.bufferedReader().readText()) }
+        } else {
+            null
+        }
+}
 
-                    tests.forEachIndexed { testIndex, testElement ->
-                        val test = testElement.jsonObject
-                        val testDescription = test["description"]?.jsonPrimitive?.content ?: "Test $testIndex"
-                        val data = test["data"] ?: JsonNull
-                        val expectedValid = test["valid"]?.jsonPrimitive?.boolean ?: true
+/**
+ * Runs the test cases in [file] that apply to [dialect]. The schema gets the dialect by configuration, as the suite's
+ * schemas carry no `$schema`. Untagged cases run with format as an annotation, the default of both drafts.
+ */
+private suspend fun DescribeSpecContainerScope.runTestsFromFile(file: File, name: String, dialect: Dialect) {
+    val testCases = try {
+        Json.parseToJsonElement(file.readText()).jsonObject["tests"]!!.jsonArray
+    } catch (e: Exception) {
+        it("ERROR: Failed to parse $name: ${e.message}") { throw e }
+        return
+    }
+    val applicable = testCases.map { it.jsonObject }.filter { testCase ->
+        val tags = testCase["tags"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
+        isCompatible(testCase["compatibility"]?.jsonPrimitive?.content, dialect.release) && tags.all { it in FORMAT_TAGS }
+    }
+    if (applicable.isEmpty()) return
 
-                        it(testDescription) {
-                            runTest {
-                                val jsonSchema = JsonSchema.fromElement(schema, version)
-                                val result = validator.validate(data, jsonSchema)
+    describe(name.removeSuffix(".json")) {
+        applicable.forEachIndexed { caseIndex, testCase ->
+            val description = testCase["description"]?.jsonPrimitive?.content ?: "Test case $caseIndex"
+            val schema = testCase["schema"] ?: JsonObject(emptyMap())
+            val formatAssertion = testCase["tags"]?.jsonArray?.firstNotNullOfOrNull { FORMAT_TAGS[it.jsonPrimitive.content] } ?: false
+            val validator = JsonValidator(formatAssertion = formatAssertion, schemaLoader = schemaLoader(testCase["externalSchemas"]?.jsonObject))
 
-                                val actualValid = result.isValid
-                                if (actualValid != expectedValid) {
-                                    val errorDetails = if (result is ValidationResult.Invalid) {
-                                        "\nValidation errors:\n" + result.validationErrors.joinToString("\n") {
-                                            "  - ${it.instanceLocation}: ${it.message}"
-                                        }
-                                    } else {
-                                        ""
-                                    }
+            describe(description) {
+                testCase["tests"]!!.jsonArray.forEachIndexed { testIndex, testElement ->
+                    val test = testElement.jsonObject
+                    val testDescription = test["description"]?.jsonPrimitive?.content ?: "Test $testIndex"
+                    val data = test["data"] ?: JsonNull
+                    val expectedValid = test["valid"]!!.jsonPrimitive.boolean
 
-                                    println("\n=== FAILED TEST ===")
-                                    println("File: ${file.name}")
-                                    println("Test Case: $description")
-                                    println("Test: $testDescription")
-                                    println("Schema: ${Json.encodeToString(JsonElement.serializer(), schema)}")
-                                    println("Data: ${Json.encodeToString(JsonElement.serializer(), data)}")
-                                    println("Expected: ${if (expectedValid) "VALID" else "INVALID"}")
-                                    println("Actual: ${if (actualValid) "VALID" else "INVALID"}")
-                                    println(errorDetails)
-                                    println("==================\n")
-                                }
-
-                                actualValid shouldBe expectedValid
+                    it(testDescription) {
+                        val result = validator.validate(data, JsonSchema.fromElement(schema, dialect.version))
+                        if (result.isValid != expectedValid) {
+                            println("\n=== FAILED TEST ===")
+                            println("File: $name (${dialect.name})")
+                            println("Test Case: $description")
+                            println("Test: $testDescription")
+                            println("Schema: $schema")
+                            println("Data: $data")
+                            println("Expected: ${if (expectedValid) "VALID" else "INVALID"}")
+                            println("Actual: ${if (result.isValid) "VALID" else "INVALID"}")
+                            if (result is ValidationResult.Invalid) {
+                                println("Validation errors:\n" + result.validationErrors.joinToString("\n") { "  - ${it.instanceLocation}: ${it.message}" })
                             }
+                            println("==================\n")
                         }
+                        result.isValid shouldBe expectedValid
                     }
                 }
             }
-        }
-    } catch (e: Exception) {
-        it("ERROR: Failed to parse ${file.name}: ${e.message}") {
-            throw e
         }
     }
 }
