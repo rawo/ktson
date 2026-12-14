@@ -221,6 +221,16 @@ internal class ReferenceResolver(private val store: SchemaStore) {
     private val unloadable = HashSet<String>()
 
     /**
+     * The canonical URIs (`$id` resolved against the retrieval URI) of documents loaded in this validation, so a later
+     * reference to one finds the document after its hop has ended (#66). Used only when the store cannot load that URI
+     * itself, so schemaLoader stays authoritative and a loaded document never shadows a URI it provides. A URI two
+     * documents claim maps to null: neither is trusted with it. Per validation, so a verdict never depends on what an
+     * earlier validation loaded. A URI already looked up keeps its answer: an alias found or a conflict noticed later
+     * would give identical items different verdicts.
+     */
+    private val canonicalUris = HashMap<String, ResolvedReference?>()
+
+    /**
      * URI resolutions and absoluteness checks already done in this validation, so a URI-based reference applied to every
      * item parses its URIs once, not once per item (#114). Both depend only on their strings.
      */
@@ -335,9 +345,10 @@ internal class ReferenceResolver(private val store: SchemaStore) {
         if (absoluteUri != uriPart || baseId.isNotEmpty()) {
             findResource(resourceRoot, absoluteUri)?.let { return it }
         }
-        if (absoluteUri in unloadable) return null
-        val document = store.load(absoluteUri) ?: return null.also { unloadable.add(absoluteUri) }
-        return loaded(document, absoluteUri)
+        val document = if (absoluteUri in unloadable) null else store.load(absoluteUri)
+        if (document != null) return loaded(document, absoluteUri)
+        unloadable.add(absoluteUri)
+        return canonicalUris[absoluteUri]
     }
 
     /** The resource in [document] whose `$id` is [targetUri], with its base, searched once per base of [document]. */
@@ -345,11 +356,23 @@ internal class ReferenceResolver(private val store: SchemaStore) {
         findSchemaByUri(document, targetUri)?.let { ResolvedReference(it, it, getAbsoluteUri(it).takeIf { uri -> absolute(uri) }) }
     }
 
-    /** A document retrieved from [retrievalUri]: its own $id, resolved against that URI, else the URI is its base. */
+    /**
+     * A document retrieved from [retrievalUri]: its own $id, resolved against that URI, else the URI is its base. A
+     * canonical URI other than [retrievalUri] is remembered for later references (see [canonicalUris]).
+     */
     private fun loaded(document: JsonElement, retrievalUri: String): ResolvedReference {
         val id = (document as? JsonObject)?.stringKeyword(SchemaKeywords.ID)
-        val canonical = id?.let { resolved(retrievalUri, it)?.substringBefore('#') }
-        return ResolvedReference(document, document, canonical?.takeIf { absolute(it) } ?: retrievalUri.takeIf { absolute(it) })
+        val canonical = id?.let { resolved(retrievalUri, it)?.substringBefore('#') }?.takeIf { absolute(it) }
+        val reference = ResolvedReference(document, document, canonical ?: retrievalUri.takeIf { absolute(it) })
+        // A URI the store failed to load has been looked up: its alias, or the lack of one, is settled.
+        if (canonical != null && canonical != retrievalUri && canonical !in unloadable) {
+            if (!canonicalUris.containsKey(canonical)) {
+                canonicalUris[canonical] = reference
+            } else if (canonicalUris[canonical]?.resource !== document) {
+                canonicalUris[canonical] = null
+            }
+        }
+        return reference
     }
 
     /**
